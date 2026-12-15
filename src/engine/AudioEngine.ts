@@ -1,5 +1,7 @@
 import { bus } from './ControlBus';
 import type { DeckSource } from './types';
+import { EchoEffect, ReverbEffect, FlangerEffect } from './effects';
+import { MasterFx } from './masterFx';
 
 interface DeckChain {
   input: GainNode;
@@ -7,6 +9,9 @@ interface DeckChain {
   eqMid: BiquadFilterNode;
   eqHigh: BiquadFilterNode;
   filter: BiquadFilterNode;
+  echo: EchoEffect;
+  reverb: ReverbEffect;
+  flanger: FlangerEffect;
   deckGain: GainNode;
   crossfaderGain: GainNode;
   source: DeckSource | null;
@@ -16,13 +21,17 @@ export class AudioEngine {
   private ctx: AudioContext;
   private decks: Record<'A' | 'B', DeckChain>;
   private masterGain: GainNode;
+  private masterFx: MasterFx;
   private analyser: AnalyserNode;
 
   constructor() {
     this.ctx = new AudioContext();
     this.masterGain = this.ctx.createGain();
+    this.masterFx = new MasterFx(this.ctx);
     this.analyser = this.ctx.createAnalyser();
-    this.masterGain.connect(this.analyser);
+
+    this.masterGain.connect(this.masterFx.input);
+    this.masterFx.output.connect(this.analyser);
     this.analyser.connect(this.ctx.destination);
 
     this.decks = {
@@ -59,6 +68,23 @@ export class AudioEngine {
     bus.on('deck.tempo', ({ deck, value }: { deck: 'A' | 'B'; value: number }) => {
       this.decks[deck].source?.setPlaybackRate?.(value);
     });
+    bus.on('deck.echo', ({ deck, mix, delaySeconds }: { deck: 'A' | 'B'; mix: number; delaySeconds?: number }) => {
+      this.decks[deck].echo.setMix(mix);
+      if (delaySeconds !== undefined) this.decks[deck].echo.setDelay(delaySeconds);
+    });
+    bus.on('deck.reverb', ({ deck, mix }: { deck: 'A' | 'B'; mix: number }) => {
+      this.decks[deck].reverb.setMix(mix);
+    });
+    bus.on('deck.flanger', ({ deck, mix }: { deck: 'A' | 'B'; mix: number }) => {
+      this.decks[deck].flanger.setMix(mix);
+    });
+    bus.on('master.echo', ({ mix, delaySeconds }: { mix: number; delaySeconds?: number }) => {
+      this.masterFx.echo.setMix(mix);
+      if (delaySeconds !== undefined) this.masterFx.echo.setDelay(delaySeconds);
+    });
+    bus.on('master.reverb', ({ mix }: { mix: number }) => {
+      this.masterFx.reverb.setMix(mix);
+    });
   }
 
   private createDeckChain(): DeckChain {
@@ -77,21 +103,26 @@ export class AudioEngine {
     filter.type = 'lowpass';
     filter.frequency.value = 20000;
     filter.Q.value = 0.7;
+    const echo = new EchoEffect(this.ctx);
+    const reverb = new ReverbEffect(this.ctx);
+    const flanger = new FlangerEffect(this.ctx);
     const deckGain = this.ctx.createGain();
     deckGain.gain.value = 1;
     const crossfaderGain = this.ctx.createGain();
     crossfaderGain.gain.value = 0.5;
 
-    input
-      .connect(eqLow)
-      .connect(eqMid)
-      .connect(eqHigh)
-      .connect(filter)
-      .connect(deckGain)
-      .connect(crossfaderGain)
-      .connect(this.masterGain);
+    input.connect(eqLow);
+    eqLow.connect(eqMid);
+    eqMid.connect(eqHigh);
+    eqHigh.connect(filter);
+    filter.connect(echo.input);
+    echo.output.connect(reverb.input);
+    reverb.output.connect(flanger.input);
+    flanger.output.connect(deckGain);
+    deckGain.connect(crossfaderGain);
+    crossfaderGain.connect(this.masterGain);
 
-    return { input, eqLow, eqMid, eqHigh, filter, deckGain, crossfaderGain, source: null };
+    return { input, eqLow, eqMid, eqHigh, filter, echo, reverb, flanger, deckGain, crossfaderGain, source: null };
   }
 
   loadSource(deck: 'A' | 'B', source: DeckSource) {
@@ -122,6 +153,11 @@ export class AudioEngine {
       return src.getPosition();
     }
     return 0;
+  }
+
+  getDeckBuffer(deck: 'A' | 'B'): AudioBuffer | undefined {
+    const src = this.decks[deck].source as any;
+    return src?.buffer ?? undefined;
   }
 
   get context() { return this.ctx; }

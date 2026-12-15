@@ -7,15 +7,30 @@ interface Props {
   duration: number;
   deck: DeckId;
   engineRef: React.RefObject<AudioEngine | null>;
+  bpm: number;
+  loopStart: number;
+  loopEnd: number;
+  loopEnabled: boolean;
+  zoom: number;
+  color?: string;
 }
 
-export function Waveform({ peaks, duration, deck, engineRef }: Props) {
+export function Waveform({
+  peaks,
+  duration,
+  deck,
+  engineRef,
+  bpm,
+  loopStart,
+  loopEnd,
+  loopEnabled,
+  zoom,
+  color = '#00b8ff',
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number>(0);
-  const peaksRef = useRef(peaks);
-  const durationRef = useRef(duration);
-  peaksRef.current = peaks;
-  durationRef.current = duration;
+  const propsRef = useRef({ peaks, duration, bpm, loopStart, loopEnd, loopEnabled, zoom, color });
+  propsRef.current = { peaks, duration, bpm, loopStart, loopEnd, loopEnabled, zoom, color };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -24,33 +39,98 @@ export function Waveform({ peaks, duration, deck, engineRef }: Props) {
     if (!ctx) return;
 
     const draw = () => {
+      const { peaks, duration, bpm, loopStart, loopEnd, loopEnabled, zoom, color } = propsRef.current;
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = '#1a1a2e';
+      ctx.fillStyle = '#0a0a12';
       ctx.fillRect(0, 0, w, h);
 
-      const p = peaksRef.current;
       const mid = h / 2;
+      const playPos = engineRef.current?.getDeckPosition(deck) ?? 0;
 
-      if (!p || p.length === 0) {
-        ctx.fillStyle = '#666';
-        ctx.font = '12px sans-serif';
-        ctx.fillText('No track loaded', 10, mid + 4);
-      } else {
-        const barW = w / p.length;
-        ctx.fillStyle = '#4a9eff';
-        for (let i = 0; i < p.length; i++) {
-          const bh = p[i] * mid;
-          ctx.fillRect(i * barW, mid - bh, Math.max(barW - 0.5, 1), bh * 2);
+      let viewStart = 0;
+      let visibleDuration = duration || 1;
+      if (zoom > 1 && duration > 0) {
+        visibleDuration = duration / zoom;
+        viewStart = playPos - visibleDuration / 2;
+        viewStart = Math.max(0, Math.min(duration - visibleDuration, viewStart));
+      }
+      const viewEnd = viewStart + visibleDuration;
+
+      // Loop region
+      if (loopEnabled && duration > 0 && loopEnd > loopStart) {
+        const ls = Math.max(loopStart, viewStart);
+        const le = Math.min(loopEnd, viewEnd);
+        if (le > ls) {
+          const x1 = ((ls - viewStart) / visibleDuration) * w;
+          const x2 = ((le - viewStart) / visibleDuration) * w;
+          ctx.fillStyle = 'rgba(34, 217, 125, 0.2)';
+          ctx.fillRect(x1, 0, x2 - x1, h);
         }
       }
 
-      const dur = durationRef.current || 1;
-      const pos = engineRef.current?.getDeckPosition(deck) ?? 0;
-      const x = (pos / dur) * w;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x - 1, 0, 2, h);
+      // Peaks
+      if (!peaks || peaks.length === 0) {
+        ctx.fillStyle = '#333';
+        ctx.font = '11px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('NO TRACK', w / 2, mid + 4);
+        ctx.textAlign = 'left';
+      } else if (duration > 0) {
+        const peaksPerSec = peaks.length / duration;
+        const startIdx = viewStart * peaksPerSec;
+        const visiblePeaks = visibleDuration * peaksPerSec;
+
+        // Gradient bar
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, color);
+        grad.addColorStop(0.5, color);
+        grad.addColorStop(1, color);
+        ctx.fillStyle = grad;
+        ctx.globalAlpha = 0.85;
+
+        for (let px = 0; px < w; px++) {
+          const peakStart = Math.floor(startIdx + (px / w) * visiblePeaks);
+          const peakEnd = Math.max(peakStart + 1, Math.floor(startIdx + ((px + 1) / w) * visiblePeaks));
+          let max = 0;
+          for (let j = peakStart; j < peakEnd && j < peaks.length; j++) {
+            if (j >= 0 && peaks[j] > max) max = peaks[j];
+          }
+          const bh = max * mid * 0.95;
+          ctx.fillRect(px, mid - bh, 1, bh * 2);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Beat markers
+      if (bpm > 0 && duration > 0) {
+        const beatDur = 60 / bpm;
+        const firstBeat = Math.ceil(viewStart / beatDur) * beatDur;
+        let beatIdx = Math.round(firstBeat / beatDur);
+        for (let b = firstBeat; b <= viewEnd; b += beatDur) {
+          const x = ((b - viewStart) / visibleDuration) * w;
+          ctx.strokeStyle = beatIdx % 4 === 0
+            ? 'rgba(255,255,255,0.25)'
+            : 'rgba(255,255,255,0.1)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+          beatIdx++;
+        }
+      }
+
+      // Playhead
+      if (playPos >= viewStart && playPos <= viewEnd && duration > 0) {
+        const x = ((playPos - viewStart) / visibleDuration) * w;
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8;
+        ctx.fillRect(x - 1, 0, 2, h);
+        ctx.shadowBlur = 0;
+      }
 
       rafRef.current = requestAnimationFrame(draw);
     };
@@ -61,27 +141,27 @@ export function Waveform({ peaks, duration, deck, engineRef }: Props) {
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const engine = engineRef.current;
-    const dur = durationRef.current;
-    if (!engine || !dur) return;
+    const { duration, zoom } = propsRef.current;
+    if (!engine || !duration) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / rect.width;
-    engine.seekDeck(deck, ratio * dur);
+    const playPos = engine.getDeckPosition(deck);
+    let viewStart = 0;
+    let visibleDuration = duration;
+    if (zoom > 1) {
+      visibleDuration = duration / zoom;
+      viewStart = Math.max(0, Math.min(duration - visibleDuration, playPos - visibleDuration / 2));
+    }
+    engine.seekDeck(deck, viewStart + ratio * visibleDuration);
   };
 
   return (
     <canvas
       ref={canvasRef}
-      width={600}
-      height={80}
+      width={1200}
+      height={120}
       onClick={handleClick}
-      style={{
-        width: '100%',
-        height: 80,
-        borderRadius: 4,
-        cursor: 'pointer',
-        display: 'block',
-        marginBottom: 8,
-      }}
+      className="waveform-canvas"
     />
   );
 }
