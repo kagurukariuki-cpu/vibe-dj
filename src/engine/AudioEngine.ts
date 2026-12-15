@@ -1,0 +1,105 @@
+import { bus } from './ControlBus';
+import type { DeckSource } from './types';
+
+interface DeckChain {
+  input: GainNode;
+  eqLow: BiquadFilterNode;
+  eqMid: BiquadFilterNode;
+  eqHigh: BiquadFilterNode;
+  filter: BiquadFilterNode;
+  deckGain: GainNode;
+  crossfaderGain: GainNode;
+  source: DeckSource | null;
+}
+
+export class AudioEngine {
+  private ctx: AudioContext;
+  private decks: Record<'A' | 'B', DeckChain>;
+  private masterGain: GainNode;
+  private analyser: AnalyserNode;
+
+  constructor() {
+    this.ctx = new AudioContext();
+    this.masterGain = this.ctx.createGain();
+    this.analyser = this.ctx.createAnalyser();
+    this.masterGain.connect(this.analyser);
+    this.analyser.connect(this.ctx.destination);
+
+    this.decks = {
+      A: this.createDeckChain(),
+      B: this.createDeckChain(),
+    };
+
+    bus.on('crossfader', (value: number) => this.setCrossfader(value));
+    bus.on('deck.play', ({ deck }: { deck: 'A' | 'B' }) => {
+      this.decks[deck].source?.play();
+    });
+    bus.on('deck.pause', ({ deck }: { deck: 'A' | 'B' }) => {
+      this.decks[deck].source?.pause();
+    });
+    bus.on('deck.gain', ({ deck, value }: { deck: 'A' | 'B'; value: number }) => {
+      this.decks[deck].deckGain.gain.value = value;
+    });
+    bus.on('deck.eq', ({ deck, band, value }: { deck: 'A' | 'B'; band: string; value: number }) => {
+      const chain = this.decks[deck];
+      if (band === 'low') chain.eqLow.gain.value = value;
+      if (band === 'mid') chain.eqMid.gain.value = value;
+      if (band === 'high') chain.eqHigh.gain.value = value;
+    });
+  }
+
+  private createDeckChain(): DeckChain {
+    const input = this.ctx.createGain();
+    const eqLow = this.ctx.createBiquadFilter();
+    eqLow.type = 'lowshelf';
+    eqLow.frequency.value = 200;
+    const eqMid = this.ctx.createBiquadFilter();
+    eqMid.type = 'peaking';
+    eqMid.frequency.value = 1000;
+    eqMid.Q.value = 1;
+    const eqHigh = this.ctx.createBiquadFilter();
+    eqHigh.type = 'highshelf';
+    eqHigh.frequency.value = 4000;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 20000;
+    filter.Q.value = 0.7;
+    const deckGain = this.ctx.createGain();
+    deckGain.gain.value = 1;
+    const crossfaderGain = this.ctx.createGain();
+    crossfaderGain.gain.value = 0.5;
+
+    input
+      .connect(eqLow)
+      .connect(eqMid)
+      .connect(eqHigh)
+      .connect(filter)
+      .connect(deckGain)
+      .connect(crossfaderGain)
+      .connect(this.masterGain);
+
+    return { input, eqLow, eqMid, eqHigh, filter, deckGain, crossfaderGain, source: null };
+  }
+
+  loadSource(deck: 'A' | 'B', source: DeckSource) {
+    const chain = this.decks[deck];
+    if (chain.source) {
+      chain.source.disconnect();
+      chain.source.dispose();
+    }
+    chain.source = source;
+    source.connect(chain.input);
+    bus.emit('deck.source.loaded', { deck, kind: source.kind });
+  }
+
+  setCrossfader(value: number) {
+    const a = Math.cos((value * Math.PI) / 2);
+    const b = Math.sin((value * Math.PI) / 2);
+    this.decks.A.crossfaderGain.gain.value = a;
+    this.decks.B.crossfaderGain.gain.value = b;
+  }
+
+  get context() { return this.ctx; }
+  get master() { return this.masterGain; }
+  get analyserNode() { return this.analyser; }
+}

@@ -1,0 +1,6 @@
+.app { font-family: system-ui, sans-serif; padding: 2rem; }
+.decks { display: flex; gap: 2rem; margin-bottom: 1rem; }
+.deck { border: 1px solid #ccc; padding: 1rem; border-radius: 8px; }
+.deck label, .mixer label { display: block; margin: 0.5rem 0; }
+.mixer { margin-bottom: 1rem; }
+.loaders { display: flex; gap: 1rem; }
