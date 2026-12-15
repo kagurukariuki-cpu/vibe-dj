@@ -14,4 +14,7 @@ export interface DeckSource {
   seek(time: number): void;
   dispose(): void;
   getPosition?(): number;
+  setLoop?(start: number, end: number): void;
+  setLoopEnabled?(enabled: boolean): void;
+  setPlaybackRate?(rate: number): void;
 }

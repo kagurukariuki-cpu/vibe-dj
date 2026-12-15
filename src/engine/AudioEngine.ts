@@ -50,6 +50,15 @@ export class AudioEngine {
       const freq = 200 * Math.pow(100, value);
       this.decks[deck].filter.frequency.value = freq;
     });
+    bus.on('deck.loop', ({ deck, start, end }: { deck: 'A' | 'B'; start: number; end: number }) => {
+      this.decks[deck].source?.setLoop?.(start, end);
+    });
+    bus.on('deck.loop.enabled', ({ deck, enabled }: { deck: 'A' | 'B'; enabled: boolean }) => {
+      this.decks[deck].source?.setLoopEnabled?.(enabled);
+    });
+    bus.on('deck.tempo', ({ deck, value }: { deck: 'A' | 'B'; value: number }) => {
+      this.decks[deck].source?.setPlaybackRate?.(value);
+    });
   }
 
   private createDeckChain(): DeckChain {
