@@ -46,6 +46,10 @@ export class AudioEngine {
       if (band === 'mid') chain.eqMid.gain.value = value;
       if (band === 'high') chain.eqHigh.gain.value = value;
     });
+    bus.on('deck.filter', ({ deck, value }: { deck: 'A' | 'B'; value: number }) => {
+      const freq = 200 * Math.pow(100, value);
+      this.decks[deck].filter.frequency.value = freq;
+    });
   }
 
   private createDeckChain(): DeckChain {
@@ -97,6 +101,18 @@ export class AudioEngine {
     const b = Math.sin((value * Math.PI) / 2);
     this.decks.A.crossfaderGain.gain.value = a;
     this.decks.B.crossfaderGain.gain.value = b;
+  }
+
+  seekDeck(deck: 'A' | 'B', time: number) {
+    this.decks[deck].source?.seek(time);
+  }
+
+  getDeckPosition(deck: 'A' | 'B'): number {
+    const src = this.decks[deck].source;
+    if (src && typeof src.getPosition === 'function') {
+      return src.getPosition();
+    }
+    return 0;
   }
 
   get context() { return this.ctx; }

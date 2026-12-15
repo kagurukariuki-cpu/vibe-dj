@@ -54,6 +54,12 @@ export class FileSource implements DeckSource {
     }
   }
 
+  getPosition(): number {
+    if (!this.playing) return this.offset;
+    const pos = this.ctx.currentTime - this.startedAt;
+    return Math.min(pos, this.duration);
+  }
+
   disconnect() {
     if (this.node) {
       this.node.disconnect();

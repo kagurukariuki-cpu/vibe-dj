@@ -13,4 +13,5 @@ export interface DeckSource {
   pause(): void;
   seek(time: number): void;
   dispose(): void;
+  getPosition?(): number;
 }

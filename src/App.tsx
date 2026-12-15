@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { AudioEngine } from './engine/AudioEngine';
 import { FileSource } from './engine/sources/FileSource';
+import { computePeaks } from './engine/peaks';
 import { Deck } from './ui/Deck';
 import { Mixer } from './ui/Mixer';
+import { useDeckStore } from './store/deckStore';
 import './App.css';
 
 function App() {
   const engineRef = useRef<AudioEngine | null>(null);
+  const setDeck = useDeckStore((s) => s.setDeck);
 
   useEffect(() => {
     const engine = new AudioEngine();
@@ -23,14 +26,22 @@ function App() {
     const buffer = await engine.context.decodeAudioData(arrayBuffer);
     const source = new FileSource(engine.context, buffer);
     engine.loadSource(deck, source);
+
+    const peaks = computePeaks(buffer);
+    setDeck(deck, {
+      peaks,
+      duration: buffer.duration,
+      playing: false,
+      sourceKind: 'file',
+    });
   };
 
   return (
     <div className="app">
       <h1>Vibe DJ</h1>
       <div className="decks">
-        <Deck deck="A" label="A" />
-        <Deck deck="B" label="B" />
+        <Deck deck="A" label="A" engineRef={engineRef} />
+        <Deck deck="B" label="B" engineRef={engineRef} />
       </div>
       <Mixer />
       <div className="loaders">

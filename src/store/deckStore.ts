@@ -8,7 +8,10 @@ interface DeckState {
   eqLow: number;
   eqMid: number;
   eqHigh: number;
+  filter: number;
   sourceKind: 'file' | 'capture' | 'stream' | null;
+  peaks: Float32Array | null;
+  duration: number;
 }
 
 interface AppState {
@@ -18,11 +21,20 @@ interface AppState {
   setCrossfader: (value: number) => void;
 }
 
+const initialDeck: DeckState = {
+  playing: false,
+  gain: 1,
+  eqLow: 0,
+  eqMid: 0,
+  eqHigh: 0,
+  filter: 1,
+  sourceKind: null,
+  peaks: null,
+  duration: 0,
+};
+
 export const useDeckStore = create<AppState>((set) => ({
-  decks: {
-    A: { playing: false, gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, sourceKind: null },
-    B: { playing: false, gain: 1, eqLow: 0, eqMid: 0, eqHigh: 0, sourceKind: null },
-  },
+  decks: { A: { ...initialDeck }, B: { ...initialDeck } },
   crossfader: 0.5,
   setDeck: (deck, patch) =>
     set((state) => ({
