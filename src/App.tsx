@@ -42,12 +42,15 @@ const CSS = `
 .vd-yt { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; background: transparent; }
 .vd-yt iframe { width: 100% !important; height: 100% !important; border: none; pointer-events: none; }
 
+/* Idle: spinning vinyl + XY pad beside it */
 .vd-idle { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 26px; background: radial-gradient(circle at 35% 50%, #182033 0%, #090b10 70%); }
 .vd-vinyl { width: 112px; height: 112px; border-radius: 50%; background: repeating-radial-gradient(circle, #1e2330 0 2px, #10131a 3px 5px); border: 3px solid #2b3244; box-shadow: 0 0 24px rgba(0,0,0,.8); position: relative; animation: vdspin 4.5s linear infinite; flex-shrink: 0; }
 .vd-vinyl::after { content: ""; position: absolute; inset: 34%; border-radius: 50%; background: linear-gradient(135deg, #ff6b00, #ff2b55); }
 @keyframes vdspin { to { transform: rotate(360deg); } }
-.vd-idle-flanger { background: #121620; border: 1px solid #293144; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.vd-idle-flanger .lbl { font-size: 9px; font-weight: 800; color: #9aa3b5; text-align: center; }
+.vd-idle-xy { display: flex; flex-direction: column; align-items: center; }
+
+/* Overlay XY pad on playing video */
+.vd-xy-overlay { position: absolute; bottom: 44px; left: 8px; z-index: 6; background: rgba(6,8,12,.82); backdrop-filter: blur(4px); padding: 6px 8px 5px; border-radius: 8px; width: 130px; }
 
 .vd-ovt { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 6; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
 .vd-meta { background: rgba(6,8,12,.78); padding: 5px 9px; border-radius: 7px; pointer-events: auto; max-width: 75%; }
@@ -75,24 +78,26 @@ const CSS = `
 
 .vd-mix { background: #121620; border: 1px solid #222836; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; min-height: 0; overflow: hidden; gap: 5px; }
 .vd-mix h4 { font-size: 9.5px; font-weight: 800; color: #ff8a00; letter-spacing: .4px; text-align: center; margin: 0; }
+.vd-mix-mid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 32px 1fr; gap: 3px; align-items: center; }
+.vd-knob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 2px; align-content: center; justify-items: center; }
+.vd-fadcol { display: flex; gap: 5px; justify-content: center; align-items: stretch; height: 100%; padding: 2px 0; }
+.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 1; }
+.vd-fad-slider { flex: 1; width: 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.vd-fad-slider input { width: 96px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
+.vd-fad span { font-size: 8px; font-weight: 800; color: #9aa3b5; }
+.vd-cross { width: 100%; }
+.vd-cross-labels { display: flex; justify-content: space-between; font-size: 7.5px; font-weight: 800; color: #7e889c; margin-bottom: 1px; }
+.vd-cross input { width: 100%; accent-color: #ff6b00; margin: 0; }
+
+/* XY Pad */
 .vd-xy-labels { display: flex; justify-content: space-between; font-size: 7px; font-weight: 800; color: #7e889c; margin-bottom: 2px; letter-spacing: .4px; }
 .vd-xy { position: relative; width: 100%; height: 62px; background: #0b0e15; border: 1px solid #262d3d; border-radius: 8px; overflow: hidden; cursor: crosshair; touch-action: none; }
+.vd-xy-lg { height: 100px; }
 .vd-xy-grid { position: absolute; inset: 0; background-image: linear-gradient(#1a2030 1px, transparent 1px), linear-gradient(90deg,#1a2030 1px, transparent 1px); background-size: 16px 16px; opacity: .55; pointer-events: none; }
 .vd-xy-line-h, .vd-xy-line-v { position: absolute; background: rgba(255,107,0,.65); pointer-events: none; }
 .vd-xy-line-h { left: 0; right: 0; height: 1px; }
 .vd-xy-line-v { top: 0; bottom: 0; width: 1px; }
 .vd-xy-dot { position: absolute; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #ff8a00; background: rgba(255,107,0,.25); transform: translate(-50%,-50%); pointer-events: none; box-shadow: 0 0 8px rgba(255,107,0,.8); }
-
-.vd-mix-mid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 32px 1fr; gap: 3px; align-items: center; }
-.vd-knob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 2px; align-content: center; justify-items: center; }
-.vd-fadcol { display: flex; gap: 5px; justify-content: center; align-items: stretch; height: 100%; padding: 2px 0; }
-.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 1; }
-.vd-fad-slider { flex: 1; width: 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.vd-fad-slider input { width: 88px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
-.vd-fad span { font-size: 8px; font-weight: 800; color: #9aa3b5; }
-.vd-cross { width: 100%; }
-.vd-cross-labels { display: flex; justify-content: space-between; font-size: 7.5px; font-weight: 800; color: #7e889c; margin-bottom: 1px; }
-.vd-cross input { width: 100%; accent-color: #ff6b00; margin: 0; }
 
 /* Knob */
 .vd-knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; user-select: none; }
@@ -136,7 +141,6 @@ const CSS = `
 .vd-fav.on { color: #ff2b55; }
 .vd-toast { position: fixed; bottom: 18px; right: 18px; background: #1c2333; color: #fff; border: 1px solid #ff6b00; padding: 8px 14px; border-radius: 8px; font-size: 12px; z-index: 1200; }
 
-/* Modals */
 .vd-modal-back { position: fixed; inset: 0; background: rgba(3,5,9,.72); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 1100; }
 .vd-modal { width: 440px; max-width: 92vw; max-height: 82vh; overflow-y: auto; background: #121620; border: 1px solid #2a3244; border-radius: 12px; padding: 14px 16px; box-shadow: 0 20px 60px rgba(0,0,0,.7); }
 .vd-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -196,7 +200,6 @@ function fmtClock(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/* ============================== Knob ============================== */
 function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }: {
   label: string; value: number; min: number; max: number;
   onChange: (v: number) => void; color?: string; size?: number;
@@ -235,8 +238,9 @@ function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }
   );
 }
 
-/* ============================== XY Pad ============================== */
-function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number, y: number) => void }) {
+function XYPad({ x, y, onChange, large = false }: {
+  x: number; y: number; onChange: (x: number, y: number) => void; large?: boolean;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
   const active = useRef(false);
   const setFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -260,7 +264,7 @@ function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number,
   return (
     <div>
       <div className="vd-xy-labels"><span>FLANGER</span><span>REVERB</span></div>
-      <div className="vd-xy" ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      <div className={`vd-xy ${large ? "vd-xy-lg" : ""}`} ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="vd-xy-grid" />
         <div className="vd-xy-line-v" style={{ left: `${x}%` }} />
         <div className="vd-xy-line-h" style={{ top: topPct }} />
@@ -270,7 +274,6 @@ function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number,
   );
 }
 
-/* ============================== Modal ============================== */
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="vd-modal-back" onClick={onClose}>
@@ -285,12 +288,11 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-/* ============================== Deck ============================== */
-function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onFlanger, onSync, accent, volume, onApi }: {
+function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onXY, onSync, accent, volume, onApi }: {
   deckKey: "A" | "B"; deck: DeckState; accent: string; volume: number;
   onTogglePlay: (f?: boolean) => void; onSeek: (t: number, commit: boolean, d?: number) => void;
   onSpeed: (s: number) => void; onLoop: (l: number) => void;
-  onFlanger: (v: number) => void; onSync: () => void;
+  onXY: (x: number, y: number) => void; onSync: () => void;
   onApi: (key: string, api: YTPlayer) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -378,9 +380,8 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onFlanger,
         {!deck.track && (
           <div className="vd-idle">
             <div className="vd-vinyl" />
-            <div className="vd-idle-flanger">
-              <Knob label="FLANGER" value={deck.flanger} min={0} max={100} onChange={onFlanger} size={46} />
-              <span className="lbl">{deck.flanger}% · Deck {deckKey} idle</span>
+            <div className="vd-idle-xy">
+              <XYPad x={deck.flanger} y={deck.reverb} onChange={onXY} large />
             </div>
           </div>
         )}
@@ -395,6 +396,9 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onFlanger,
               <div className="vd-icons"><button className="vd-ovb">CC</button><button className="vd-ovb">⚙</button></div>
             </div>
             <button className="vd-play" onClick={() => onTogglePlay()}>{deck.isPlaying ? "❚❚" : "▶"}</button>
+            <div className="vd-xy-overlay">
+              <XYPad x={deck.flanger} y={deck.reverb} onChange={onXY} />
+            </div>
             <div className="vd-ovbot">
               <span className="vd-time">{fmt(deck.currentTime)} / {fmt(deck.duration || 199)}</span>
               <div className="vd-prog" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(((e.clientX - r.left) / r.width) * (deck.duration || 199), true); }}>
@@ -427,7 +431,6 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onFlanger,
   );
 }
 
-/* ============================== App ============================== */
 export default function App() {
   const [history, setHistory] = useState<string[]>(INITIAL_HISTORY);
   const [query, setQuery] = useState("kaumbete");
@@ -495,7 +498,6 @@ export default function App() {
     else { setDeckA((d) => ({ ...d, bpm: deckB.bpm })); showToast("A synced to B"); }
   };
 
-  /* ---------- Fullscreen ---------- */
   useEffect(() => {
     const onFs = () => setIsFs(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFs);
@@ -506,32 +508,22 @@ export default function App() {
     else document.documentElement.requestFullscreen().catch(() => showToast("Fullscreen blocked by browser"));
   };
 
-  /* ---------- Recording ---------- */
   const recRef = useRef<{ recorder: MediaRecorder | null; stream: MediaStream | null; timer: number | null; mode: "real" | "sim" | "idle" }>({ recorder: null, stream: null, timer: null, mode: "idle" });
   const stopTimer = () => { if (recRef.current.timer) { window.clearInterval(recRef.current.timer); recRef.current.timer = null; } };
-
   const startSim = (msg: string) => {
     recRef.current.mode = "sim";
-    setIsRecording(true);
-    setRecSeconds(0);
-    stopTimer();
+    setIsRecording(true); setRecSeconds(0); stopTimer();
     recRef.current.timer = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
     showToast(msg);
   };
-
   const stopRecording = () => {
     stopTimer();
-    const r = recRef.current;
-    const wasReal = r.mode === "real";
-    r.mode = "idle";
+    const r = recRef.current; const wasReal = r.mode === "real"; r.mode = "idle";
     if (wasReal && r.recorder && r.recorder.state !== "inactive") { try { r.recorder.stop(); } catch {} }
     r.stream?.getTracks().forEach((t) => t.stop());
-    r.stream = null;
-    r.recorder = null;
-    setIsRecording(false);
-    setRecSeconds(0);
+    r.stream = null; r.recorder = null;
+    setIsRecording(false); setRecSeconds(0);
   };
-
   const toggleRecord = async () => {
     if (isRecording) { stopRecording(); return; }
     try {
@@ -549,11 +541,8 @@ export default function App() {
           const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
-          a.href = url;
-          a.download = `vibedj-rec-${Date.now()}.webm`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          a.href = url; a.download = `vibedj-rec-${Date.now()}.webm`;
+          document.body.appendChild(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 5000);
           showToast("Recording saved (.webm)");
         } catch { showToast("Recording finished"); }
@@ -562,9 +551,7 @@ export default function App() {
       audioTracks[0].addEventListener("ended", () => { if (recRef.current.mode === "real") stopRecording(); });
       recRef.current = { recorder: mr, stream: audioOnly, timer: null, mode: "real" };
       mr.start(1000);
-      setIsRecording(true);
-      setRecSeconds(0);
-      stopTimer();
+      setIsRecording(true); setRecSeconds(0); stopTimer();
       recRef.current.timer = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
       showToast("Recording tab audio...");
     } catch {
@@ -572,13 +559,11 @@ export default function App() {
     }
   };
 
-  /* ---------- Volume from master/crossfader/levels ---------- */
   const wA = Math.cos((crossfader / 100) * Math.PI / 2);
   const wB = Math.sin((crossfader / 100) * Math.PI / 2);
   const volA = Math.round(masterVol * wA * (deckA.level / 100));
   const volB = Math.round(masterVol * wB * (deckB.level / 100));
 
-  /* ---------- Keyboard shortcuts ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -586,27 +571,18 @@ export default function App() {
       if (e.key === "Escape") { setHelpOpen(false); setSettingsOpen(false); return; }
       if (helpOpen || settingsOpen) return;
       if (!shortcuts) return;
-      if (e.code === "Space") {
-        e.preventDefault();
-        if (e.shiftKey) toggle("B"); else toggle("A");
-      } else if (e.key === "r" || e.key === "R") {
-        e.preventDefault(); toggleRecord();
-      } else if (e.key === "f" || e.key === "F") {
-        e.preventDefault(); toggleFs();
-      } else if (e.key === "?") {
-        setHelpOpen(true);
-      } else if (e.key === "ArrowLeft") {
-        setCrossfader((v) => Math.max(0, v - 5));
-      } else if (e.key === "ArrowRight") {
-        setCrossfader((v) => Math.min(100, v + 5));
-      }
+      if (e.code === "Space") { e.preventDefault(); if (e.shiftKey) toggle("B"); else toggle("A"); }
+      else if (e.key === "r" || e.key === "R") { e.preventDefault(); toggleRecord(); }
+      else if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFs(); }
+      else if (e.key === "?") { setHelpOpen(true); }
+      else if (e.key === "ArrowLeft") { setCrossfader((v) => Math.max(0, v - 5)); }
+      else if (e.key === "ArrowRight") { setCrossfader((v) => Math.min(100, v + 5)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deckA.isPlaying, deckB.isPlaying, isRecording, helpOpen, settingsOpen, shortcuts]);
 
-  /* ---------- Waveform ---------- */
   const waveRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const c = waveRef.current; if (!c) return;
@@ -666,16 +642,11 @@ export default function App() {
           onSeek={(t, _c, d) => setDeckA((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
           onSpeed={(s) => setDeckA((x) => ({ ...x, speed: s }))}
           onLoop={(l) => setDeckA((x) => ({ ...x, loop: l }))}
-          onFlanger={(v) => setDeckA((x) => ({ ...x, flanger: v }))}
+          onXY={(x, y) => setDeckA((d) => ({ ...d, flanger: x, reverb: y }))}
           onSync={() => sync("A")} />
 
         <section className="vd-mix">
-          <h4>FX PAD · DRAG CROSS</h4>
-          <XYPad x={deckA.flanger} y={deckA.reverb} onChange={(x, y) => {
-            setDeckA((d) => ({ ...d, flanger: x, reverb: y }));
-            setDeckB((d) => ({ ...d, flanger: x, reverb: y }));
-          }} />
-
+          <h4>MIXER</h4>
           <div className="vd-mix-mid">
             <div className="vd-knob-grid">
               <Knob label="Hi" value={deckA.high} min={-12} max={12} color="#00c2ff" onChange={(v) => setDeckA((d) => ({ ...d, high: v }))} />
@@ -720,7 +691,7 @@ export default function App() {
           onSeek={(t, _c, d) => setDeckB((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
           onSpeed={(s) => setDeckB((x) => ({ ...x, speed: s }))}
           onLoop={(l) => setDeckB((x) => ({ ...x, loop: l }))}
-          onFlanger={(v) => setDeckB((x) => ({ ...x, flanger: v }))}
+          onXY={(x, y) => setDeckB((d) => ({ ...d, flanger: x, reverb: y }))}
           onSync={() => sync("B")} />
       </main>
 
@@ -796,8 +767,8 @@ export default function App() {
           <h4>QUICK START</h4>
           <ol>
             <li>Click any thumbnail to load and play instantly on Deck A (hover for Play A / Play B / + Queue).</li>
-            <li>Drag the <b>FX PAD cross</b> in the center: X = Flanger, Y = Reverb, applied to both decks.</li>
-            <li>Use the 4 knobs per deck (Hi / Mid / Lo / Filter) and the A/B vertical faders.</li>
+            <li>Each deck has its own <b>XY FX pad</b>: next to the spinning vinyl when idle, and as a compact overlay (bottom-left) when a video is playing. X = Flanger, Y = Reverb.</li>
+            <li>Center mixer has 4 knobs per deck (Hi / Mid / Lo / Filter), A/B vertical faders, and the CROSSFADER.</li>
             <li>Slide the <b>CROSSFADER</b> (or use ← / →) to blend Deck A and Deck B.</li>
             <li>Use the <b>TEMPO</b> slider at the end of each deck strip to change playback speed.</li>
           </ol>
