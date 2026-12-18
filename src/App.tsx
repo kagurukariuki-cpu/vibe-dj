@@ -4,9 +4,11 @@ type Track = {
   id: string; ytId?: string; title: string; artist: string;
   duration: string; bpm: number; tags: string[]; grad: [string, string];
 };
+type FxKey = "flanger" | "reverb" | "echo" | "delay";
 type DeckState = {
   track: Track | null; isPlaying: boolean; currentTime: number; duration: number;
-  bpm: number; speed: number; loop: number; echo: number; reverb: number; flanger: number;
+  bpm: number; speed: number; loop: number;
+  flanger: number; reverb: number; echo: number; delay: number;
   low: number; mid: number; high: number; filter: number; gain: number; level: number;
 };
 type YTPlayer = {
@@ -19,147 +21,466 @@ type YTPlayer = {
 declare global { interface Window { YT?: any; onYouTubeIframeAPIReady?: () => void; } }
 
 const CSS = `
-.vd-root { position: fixed; inset: 0; width: 100vw; height: 100vh; background: #0b0d12; color: #eef1f7; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; overflow: hidden; user-select: none; text-align: left; }
+.vd-root {
+  position: fixed; inset: 0; width: 100vw; height: 100vh;
+  background: radial-gradient(120% 90% at 50% 0%, #131a2a 0%, #07090e 62%);
+  color: #eef1f7;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: flex; flex-direction: column; overflow: hidden;
+  user-select: none; text-align: left;
+}
 .vd-root * { box-sizing: border-box; }
-.vd-header { height: 44px; background: #11141c; border-bottom: 1px solid #1e2330; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 14px; flex-shrink: 0; }
-.vd-logo { font-weight: 900; font-size: 18px; }
-.vd-logo span:first-child { color: #fff; } .vd-logo span:last-child { color: #ff6b00; }
-.vd-hl { display: flex; align-items: center; gap: 10px; font-size: 12px; justify-self: start; }
+
+/* Header */
+.vd-header {
+  height: 44px; background: rgba(13, 17, 26, 0.94);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0 14px; flex-shrink: 0; backdrop-filter: blur(10px);
+}
+.vd-logo { font-weight: 900; font-size: 17px; letter-spacing: 0.5px; display: flex; gap: 2px; }
+.vd-logo span:first-child { color: #fff; }
+.vd-logo span:last-child { color: #ff7a1a; }
+.vd-hl { display: flex; align-items: center; gap: 10px; justify-self: start; }
 .vd-hr { display: flex; align-items: center; gap: 8px; justify-self: end; }
 .vd-hcenter { display: flex; align-items: center; gap: 8px; justify-self: center; }
-.vd-tag { font-size: 11px; color: #8b94a8; }
-.vd-rec { background: #1b1f2b; color: #ff3b5c; border: 1px solid #2c3242; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 5px; min-width: 70px; justify-content: center; }
-.vd-rec.on { background: #3a0d18; border-color: #ff2b55; animation: vdpulse 1s infinite; }
+.vd-tag { font-size: 11px; color: #7e89a3; }
+
+.vd-rec {
+  background: rgba(255, 45, 85, 0.12); color: #ff4d6d;
+  border: 1px solid rgba(255, 45, 85, 0.35); border-radius: 999px;
+  padding: 4px 12px; font-size: 11px; font-weight: 700;
+  cursor: pointer; display: flex; align-items: center; gap: 6px;
+  min-width: 76px; justify-content: center; transition: all .15s;
+}
+.vd-rec:hover { background: rgba(255, 45, 85, 0.22); border-color: #ff4d6d; }
+.vd-rec.on { background: #ff2d55; color: #fff; border-color: #ff2d55; animation: vdpulse 1s infinite; }
 @keyframes vdpulse { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
-.vd-ib { background: transparent; border: 1px solid transparent; color: #9aa3b5; font-size: 15px; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.vd-ib:hover { background: #1c2130; color: #fff; border-color: #2c3446; }
-.vd-wave { height: 58px; background: #07090d; border-bottom: 1px solid #1c212c; flex-shrink: 0; }
+.vd-ib {
+  background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
+  color: #b8c2d6; font-size: 14px; width: 28px; height: 28px;
+  border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: all .15s;
+}
+.vd-ib:hover { background: rgba(255,255,255,0.09); color: #fff; border-color: rgba(255,255,255,0.18); }
+
+/* Top Waveform */
+.vd-wave {
+  height: 50px; background: #06080d;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  flex-shrink: 0;
+}
 .vd-wave canvas { width: 100%; height: 100%; display: block; }
 
-.vd-mid { flex: 1.15 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 200px minmax(0,1fr); gap: 10px; padding: 8px 12px; overflow: hidden; }
-.vd-deck { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: hidden; }
-.vd-stage { position: relative; flex: 1 1 0; min-height: 0; background: #06080c; border-radius: 10px; overflow: hidden; border: 1px solid #222836; z-index: 1; }
-.vd-yt { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; background: transparent; }
-.vd-yt iframe { width: 100% !important; height: 100% !important; border: none; pointer-events: none; }
+/* Middle */
+.vd-mid {
+  flex: 1.32 1 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(0,1fr) 232px minmax(0,1fr);
+  gap: 10px; padding: 10px 12px; overflow: hidden;
+}
 
-/* Idle: spinning vinyl + XY pad beside it */
-.vd-idle { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 26px; background: radial-gradient(circle at 35% 50%, #182033 0%, #090b10 70%); }
-.vd-vinyl { width: 112px; height: 112px; border-radius: 50%; background: repeating-radial-gradient(circle, #1e2330 0 2px, #10131a 3px 5px); border: 3px solid #2b3244; box-shadow: 0 0 24px rgba(0,0,0,.8); position: relative; animation: vdspin 4.5s linear infinite; flex-shrink: 0; }
-.vd-vinyl::after { content: ""; position: absolute; inset: 34%; border-radius: 50%; background: linear-gradient(135deg, #ff6b00, #ff2b55); }
-@keyframes vdspin { to { transform: rotate(360deg); } }
-.vd-idle-xy { display: flex; flex-direction: column; align-items: center; }
+/* Deck */
+.vd-deck { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; overflow: hidden; }
 
-/* Overlay XY pad on playing video */
-.vd-xy-overlay { position: absolute; bottom: 44px; left: 8px; z-index: 6; background: rgba(6,8,12,.82); backdrop-filter: blur(4px); padding: 6px 8px 5px; border-radius: 8px; width: 130px; }
+.vd-dhead {
+  height: 26px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+  padding: 0 8px; background: rgba(15,20,31,0.92);
+  border: 1px solid rgba(255,255,255,0.07); border-radius: 9px;
+}
+.vd-badge {
+  font-size: 10px; font-weight: 900; padding: 2px 7px; border-radius: 5px;
+  color: #07090e; flex-shrink: 0;
+}
+.vd-dtitle {
+  flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; color: #eef1f7;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vd-dmeta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.vd-pill {
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 999px; padding: 1px 8px; font-size: 9.5px; font-weight: 800;
+  color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.vd-pill.bpm { color: #ff9d3b; }
 
-.vd-ovt { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 6; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
-.vd-meta { background: rgba(6,8,12,.78); padding: 5px 9px; border-radius: 7px; pointer-events: auto; max-width: 75%; }
-.vd-title { font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vd-sub { font-size: 10.5px; color: #ff9d3b; font-weight: 600; }
-.vd-icons { display: flex; gap: 5px; pointer-events: auto; }
-.vd-ovb { background: rgba(6,8,12,.78); color: #d5dbe8; border: 1px solid #2c3446; border-radius: 6px; width: 26px; height: 26px; font-size: 12px; cursor: pointer; }
-.vd-play { position: absolute; inset: 0; margin: auto; width: 54px; height: 54px; border-radius: 50%; background: rgba(11,13,18,.8); border: 2px solid #fff; color: #fff; font-size: 20px; cursor: pointer; z-index: 7; }
-.vd-play:hover { background: #ff6b00; border-color: #ff6b00; color: #0b0d12; }
-.vd-ovbot { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6; background: rgba(6,8,12,.82); padding: 6px 9px; border-radius: 8px; display: flex; align-items: center; gap: 8px; }
-.vd-time { font-size: 10.5px; font-variant-numeric: tabular-nums; color: #d5dbe8; white-space: nowrap; }
-.vd-prog { flex: 1; height: 5px; background: #2a3142; border-radius: 3px; overflow: hidden; cursor: pointer; }
-.vd-prog > div { height: 100%; background: #ff2b55; }
-.vd-bpm { font-size: 10px; font-weight: 800; color: #ff9d3b; white-space: nowrap; }
+.vd-dbody { flex: 1; min-height: 0; display: flex; gap: 6px; overflow: hidden; }
+.vd-dbody.rev { flex-direction: row-reverse; }
 
-.vd-strip { height: 36px; flex-shrink: 0; display: flex; gap: 5px; align-items: center; background: #121620; border: 1px solid #222836; border-radius: 7px; padding: 0 6px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; cursor: grab; touch-action: pan-x; scrollbar-width: thin; }
-.vd-strip::-webkit-scrollbar { height: 4px; } .vd-strip::-webkit-scrollbar-thumb { background: #2d364a; border-radius: 2px; }
-.vd-pad { flex: 0 0 auto; background: #1b2130; color: #c7d0e0; border: 1px solid #2c3446; border-radius: 4px; padding: 3px 8px; font-size: 10px; font-weight: 700; cursor: pointer; line-height: 1.2; }
-.vd-pad:hover { border-color: #ff6b00; color: #fff; }
-.vd-pad.on { background: #ff6b00; color: #0b0d12; border-color: #ff8a00; }
-.vd-sep { width: 1px; height: 16px; background: #2a3244; flex: 0 0 auto; }
-.vd-tempo { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: 9px; color: #9aa3b5; font-weight: 800; padding: 0 2px; }
-.vd-tempo input { width: 78px; height: 14px; margin: 0; cursor: ew-resize; }
-.vd-tempo b { color: #ff8a00; font-size: 10px; min-width: 36px; text-align: right; }
-
-.vd-mix { background: #121620; border: 1px solid #222836; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; min-height: 0; overflow: hidden; gap: 5px; }
-.vd-mix h4 { font-size: 9.5px; font-weight: 800; color: #ff8a00; letter-spacing: .4px; text-align: center; margin: 0; }
-.vd-mix-mid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 32px 1fr; gap: 3px; align-items: center; }
-.vd-knob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 2px; align-content: center; justify-items: center; }
-.vd-fadcol { display: flex; gap: 5px; justify-content: center; align-items: stretch; height: 100%; padding: 2px 0; }
-.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 1; }
-.vd-fad-slider { flex: 1; width: 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.vd-fad-slider input { width: 96px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
-.vd-fad span { font-size: 8px; font-weight: 800; color: #9aa3b5; }
-.vd-cross { width: 100%; }
-.vd-cross-labels { display: flex; justify-content: space-between; font-size: 7.5px; font-weight: 800; color: #7e889c; margin-bottom: 1px; }
-.vd-cross input { width: 100%; accent-color: #ff6b00; margin: 0; }
+/* FX Column */
+.vd-fxcol {
+  width: 96px; flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 6px; overflow: hidden;
+  background: linear-gradient(180deg, #131927 0%, #0c1019 100%);
+  border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+}
+.vd-fx-head {
+  font-size: 8px; font-weight: 800; letter-spacing: 1px; color: #8893ab;
+  text-align: center; text-transform: uppercase;
+}
+.vd-fx-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.vd-fx-tab {
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 6px; padding: 4px 2px; font-size: 8px; font-weight: 800;
+  color: #aab4c8; cursor: pointer; text-align: center; letter-spacing: 0.3px;
+  transition: all .12s;
+}
+.vd-fx-tab:hover { color: #fff; border-color: rgba(255,255,255,0.22); }
+.vd-fx-tab.on { color: #07090e; border-color: transparent; box-shadow: 0 0 10px rgba(255,122,26,0.35); }
+.vd-fx-mix { display: flex; flex-direction: column; gap: 2px; }
+.vd-fx-mix .lbl {
+  display: flex; justify-content: space-between; font-size: 7.5px;
+  font-weight: 800; color: #8893ab; letter-spacing: 0.4px;
+}
+.vd-fx-mix .lbl b { color: #ff9d3b; }
+.vd-fx-mix input { width: 100%; height: 4px; margin: 0; accent-color: #ff7a1a; cursor: ew-resize; }
 
 /* XY Pad */
-.vd-xy-labels { display: flex; justify-content: space-between; font-size: 7px; font-weight: 800; color: #7e889c; margin-bottom: 2px; letter-spacing: .4px; }
-.vd-xy { position: relative; width: 100%; height: 62px; background: #0b0e15; border: 1px solid #262d3d; border-radius: 8px; overflow: hidden; cursor: crosshair; touch-action: none; }
-.vd-xy-lg { height: 100px; }
-.vd-xy-grid { position: absolute; inset: 0; background-image: linear-gradient(#1a2030 1px, transparent 1px), linear-gradient(90deg,#1a2030 1px, transparent 1px); background-size: 16px 16px; opacity: .55; pointer-events: none; }
-.vd-xy-line-h, .vd-xy-line-v { position: absolute; background: rgba(255,107,0,.65); pointer-events: none; }
+.vd-xy-labels {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 8px; font-size: 7.5px; font-weight: 800; color: #8893ab;
+  margin-bottom: 3px; letter-spacing: 0.5px;
+}
+.vd-xy {
+  position: relative; width: 100%; height: 54px;
+  background: #080b12; border: 1px solid #232c40;
+  border-radius: 7px; overflow: hidden; cursor: crosshair; touch-action: none;
+}
+.vd-xy-grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px);
+  background-size: 12px 12px; pointer-events: none;
+}
+.vd-xy-line-h, .vd-xy-line-v { position: absolute; background: rgba(255,122,26,0.7); pointer-events: none; }
 .vd-xy-line-h { left: 0; right: 0; height: 1px; }
 .vd-xy-line-v { top: 0; bottom: 0; width: 1px; }
-.vd-xy-dot { position: absolute; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #ff8a00; background: rgba(255,107,0,.25); transform: translate(-50%,-50%); pointer-events: none; box-shadow: 0 0 8px rgba(255,107,0,.8); }
+.vd-xy-dot {
+  position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid #ff8a00; background: rgba(255,122,26,0.35);
+  transform: translate(-50%, -50%); pointer-events: none;
+  box-shadow: 0 0 10px rgba(255,122,26,0.95);
+}
+
+/* Stage */
+.vd-stage {
+  position: relative; flex: 1; min-width: 0; min-height: 0;
+  background: #070a10; border-radius: 12px; overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05);
+}
+.vd-yt { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.vd-yt iframe { width: 100% !important; height: 100% !important; border: none; pointer-events: none; }
+
+/* Idle platter */
+.vd-idle {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 45%, #172033 0%, #070a10 72%);
+}
+.vd-platter-wrap { position: relative; display: flex; align-items: center; justify-content: center; }
+.vd-platter {
+  width: 126px; height: 126px; border-radius: 50%; position: relative;
+  background: repeating-radial-gradient(circle, #202636 0 2px, #0d1119 3px 5px);
+  border: 3px solid rgba(255,255,255,0.16);
+  animation: vdspin 5s linear infinite;
+}
+.vd-platter::after {
+  content: ""; position: absolute; inset: 33%; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff9d3b, #ff2d55 75%);
+  box-shadow: 0 0 18px rgba(255,122,26,0.55);
+}
+.vd-tonearm {
+  position: absolute; right: -34px; top: -6px; width: 5px; height: 74px;
+  background: linear-gradient(180deg, #e5e7eb, #6b7280);
+  border-radius: 3px; transform-origin: top center; transform: rotate(24deg);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.6);
+}
+.vd-tonearm::before {
+  content: ""; position: absolute; top: -5px; left: -3px; width: 11px; height: 11px;
+  border-radius: 50%; background: #9ca3af; border: 1px solid #4b5563;
+}
+@keyframes vdspin { to { transform: rotate(360deg); } }
+.vd-idle-cap {
+  position: absolute; bottom: 8px; left: 0; right: 0; text-align: center;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.5px; color: #7e89a3;
+  text-transform: uppercase;
+}
+
+/* Stage overlays */
+.vd-icons {
+  position: absolute; top: 8px; right: 8px; z-index: 6;
+  display: flex; gap: 5px;
+}
+.vd-ovb {
+  background: rgba(8,12,18,0.78); color: #d5dbe8;
+  border: 1px solid rgba(255,255,255,0.1); border-radius: 7px;
+  width: 26px; height: 26px; font-size: 11px; cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.vd-play {
+  position: absolute; inset: 0; margin: auto;
+  width: 52px; height: 52px; border-radius: 50%;
+  background: rgba(10,14,22,0.82); backdrop-filter: blur(6px);
+  border: 2px solid rgba(255,255,255,0.85); color: #fff; font-size: 18px;
+  cursor: pointer; z-index: 7; display: flex; align-items: center; justify-content: center;
+  transition: transform .15s, background .15s;
+}
+.vd-play:hover { transform: scale(1.07); background: #ff7a1a; border-color: #ff7a1a; color: #07090e; }
+.vd-ovbot {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6;
+  background: rgba(8,12,18,0.84); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255,255,255,0.07);
+  padding: 5px 9px; border-radius: 9px;
+  display: flex; align-items: center; gap: 8px;
+}
+.vd-time {
+  font-size: 10px; font-variant-numeric: tabular-nums;
+  color: #d5dbe8; white-space: nowrap; font-weight: 600;
+}
+.vd-prog {
+  flex: 1; height: 5px; background: rgba(255,255,255,0.14);
+  border-radius: 999px; overflow: hidden; cursor: pointer;
+}
+.vd-prog > div { height: 100%; background: linear-gradient(90deg, #ff7a1a, #ff2d55); border-radius: 999px; }
+
+/* Bottom strip */
+.vd-strip {
+  height: 36px; flex-shrink: 0;
+  display: flex; gap: 5px; align-items: center;
+  background: rgba(15,20,31,0.92);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 10px; padding: 0 7px;
+  overflow-x: auto; overflow-y: hidden; white-space: nowrap;
+  scrollbar-width: thin;
+}
+.vd-strip::-webkit-scrollbar { height: 3px; }
+.vd-strip::-webkit-scrollbar-thumb { background: #2d364a; border-radius: 2px; }
+.vd-pad {
+  flex: 0 0 auto; background: rgba(255,255,255,0.04); color: #c7d0e0;
+  border: 1px solid rgba(255,255,255,0.09); border-radius: 7px;
+  padding: 4px 9px; font-size: 10px; font-weight: 700; cursor: pointer;
+  line-height: 1.1; transition: all .12s;
+}
+.vd-pad:hover { border-color: #ff7a1a; color: #fff; background: rgba(255,122,26,0.12); }
+.vd-pad.on { color: #07090e; border-color: transparent; }
+.vd-pad.big {
+  padding: 5px 14px; font-size: 11px; font-weight: 800; border-radius: 8px;
+}
+.vd-sep { width: 1px; height: 16px; background: rgba(255,255,255,0.1); flex: 0 0 auto; }
+.vd-lbl { font-size: 8px; font-weight: 800; color: #7e89a3; letter-spacing: 0.5px; flex: 0 0 auto; }
+.vd-tempo {
+  display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 7px; padding: 2px 7px; height: 24px;
+}
+.vd-tempo span { font-size: 8.5px; font-weight: 800; color: #8893ab; letter-spacing: 0.5px; }
+.vd-tempo input { width: 64px; height: 4px; margin: 0; cursor: ew-resize; }
+.vd-tempo b { font-size: 10px; font-weight: 800; color: #ff8a00; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Center Mixer */
+.vd-mix {
+  background: linear-gradient(180deg, #131927 0%, #0c1019 100%);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 14px; padding: 8px;
+  display: flex; flex-direction: column; align-items: stretch; justify-content: space-between;
+  min-height: 0; overflow: hidden; gap: 6px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 10px 28px rgba(0,0,0,0.4);
+}
+.vd-mix h4 {
+  font-size: 9px; font-weight: 800; color: #ff8a00;
+  letter-spacing: 1px; text-align: center; margin: 0; text-transform: uppercase;
+}
+.vd-mix-mid {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 62px 1fr 62px;
+  gap: 4px; align-items: stretch;
+}
+.vd-eq-col { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.vd-fadcol { display: flex; gap: 8px; justify-content: center; align-items: stretch; height: 100%; padding: 2px 0; }
+.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 0; flex: 1; }
+.vd-fad-slider { flex: 1; width: 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.vd-fad-slider input { width: 80px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
+.vd-fad span { font-size: 8px; font-weight: 800; color: #8893ab; }
+.vd-cross { width: 100%; }
+.vd-cross-labels {
+  display: flex; justify-content: space-between; font-size: 7.5px;
+  font-weight: 800; color: #7e89a3; margin-bottom: 2px;
+}
+.vd-cross input { width: 100%; accent-color: #ff7a1a; margin: 0; cursor: ew-resize; }
 
 /* Knob */
 .vd-knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; user-select: none; }
-.vd-knob { position: relative; border-radius: 50%; cursor: ns-resize; touch-action: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.vd-knob {
+  position: relative; border-radius: 50%; cursor: ns-resize; touch-action: none;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  filter: drop-shadow(0 3px 6px rgba(0,0,0,0.5));
+}
 .vd-knob-ring { position: absolute; inset: 0; border-radius: 50%; }
-.vd-knob-body { position: absolute; inset: 4px; border-radius: 50%; background: #121620; border: 1px solid #2b3244; }
-.vd-knob-ind { position: absolute; left: 50%; bottom: 50%; width: 2px; height: 42%; margin-left: -1px; background: #eef1f7; border-radius: 1px; transform-origin: 50% 100%; }
-.vd-knob-lbl { font-size: 7.5px; font-weight: 700; color: #9aa3b5; letter-spacing: .2px; }
+.vd-knob-body {
+  position: absolute; inset: 3.5px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #232b3d, #0f131c 75%);
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.vd-knob-ind {
+  position: absolute; left: 50%; bottom: 50%;
+  width: 2px; height: 42%; margin-left: -1px;
+  background: #eef1f7; border-radius: 1px; transform-origin: 50% 100%;
+}
+.vd-knob-lbl { font-size: 7.5px; font-weight: 700; color: #96a1b8; letter-spacing: 0.2px; }
 
-.vd-lib { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 44px 170px minmax(0,1fr); background: #0b0d12; border-top: 1px solid #1e2330; overflow: hidden; }
-.vd-rail { background: #10131b; border-right: 1px solid #1e2330; display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 8px; }
-.vd-rbtn { width: 32px; height: 32px; border-radius: 7px; background: transparent; border: none; color: #8b94a8; font-size: 14px; cursor: pointer; }
-.vd-rbtn.on { background: #ff6b00; color: #fff; }
-.vd-hist { background: #0e1117; border-right: 1px solid #1e2330; padding: 10px 8px; overflow-y: auto; }
-.vd-hist h5 { font-size: 11px; color: #8b94a8; margin-bottom: 8px; font-weight: 600; }
-.vd-hitem { width: 100%; text-align: left; background: transparent; border: none; color: #d2d8e6; font-size: 11.5px; padding: 5px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vd-hitem:hover, .vd-hitem.on { background: #1c2230; color: #ff8a00; }
+/* Library */
+.vd-lib {
+  flex: 1 1 0; min-height: 0;
+  display: grid; grid-template-columns: 44px 170px minmax(0,1fr);
+  background: #080b11; border-top: 1px solid rgba(255,255,255,0.06);
+  overflow: hidden;
+}
+.vd-rail {
+  background: #0c1018; border-right: 1px solid rgba(255,255,255,0.05);
+  display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 8px;
+}
+.vd-rbtn {
+  width: 32px; height: 32px; border-radius: 9px;
+  background: transparent; border: none; color: #7e89a3; font-size: 14px;
+  cursor: pointer; transition: all .15s;
+}
+.vd-rbtn:hover { background: rgba(255,255,255,0.06); color: #fff; }
+.vd-rbtn.on { background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #07090e; box-shadow: 0 0 12px rgba(255,122,26,0.35); }
+.vd-hist {
+  background: #0b0f17; border-right: 1px solid rgba(255,255,255,0.05);
+  padding: 10px 8px; overflow-y: auto;
+}
+.vd-hist h5 {
+  font-size: 10.5px; color: #7e89a3; margin-bottom: 8px;
+  font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+}
+.vd-hitem {
+  width: 100%; text-align: left; background: transparent; border: none;
+  color: #cbd5e1; font-size: 11.5px; padding: 6px 8px; border-radius: 6px;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: all .12s;
+}
+.vd-hitem:hover, .vd-hitem.on { background: rgba(255,122,26,0.12); color: #ff9d3b; }
 
 .vd-brow { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.vd-btop { height: 40px; flex-shrink: 0; background: #10131b; border-bottom: 1px solid #1e2330; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px; }
-.vd-sbox { display: flex; align-items: center; gap: 6px; background: #171c28; border: 1px solid #283042; border-radius: 6px; padding: 4px 10px; width: 320px; max-width: 50%; }
+.vd-btop {
+  height: 42px; flex-shrink: 0; background: #0c1018;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 12px; gap: 10px;
+}
+.vd-sbox {
+  display: flex; align-items: center; gap: 6px;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 9px; padding: 5px 10px; width: 320px; max-width: 50%;
+}
 .vd-sbox input { background: transparent; border: none; outline: none; color: #fff; font-size: 12px; width: 100%; }
 .vd-bacts { display: flex; gap: 6px; align-items: center; }
-.vd-tool { background: #171c28; border: 1px solid #283042; color: #b7c0d2; border-radius: 5px; padding: 4px 8px; font-size: 11px; cursor: pointer; }
-.vd-autopl { background: #ff6b00; color: #fff; border: none; border-radius: 5px; padding: 5px 11px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.vd-tool {
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+  color: #b7c0d2; border-radius: 8px; padding: 5px 9px; font-size: 11px; cursor: pointer;
+}
+.vd-tool:hover { border-color: rgba(255,255,255,0.2); color: #fff; }
+.vd-autopl {
+  background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #fff;
+  border: none; border-radius: 8px; padding: 5px 12px;
+  font-size: 11px; font-weight: 800; cursor: pointer;
+  box-shadow: 0 2px 10px rgba(255,122,26,0.3);
+}
+.vd-autopl:hover { filter: brightness(1.08); }
 
-.vd-grid { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; align-content: start; }
-.vd-card { cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.vd-thumb { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; background: #141823; }
-.vd-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.vd-dur { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.82); color: #fff; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 3px; }
-.vd-hov { position: absolute; inset: 0; background: rgba(5,7,11,.68); display: flex; align-items: center; justify-content: center; gap: 5px; opacity: 0; transition: opacity .14s; }
+.vd-grid {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  gap: 12px; align-content: start;
+}
+.vd-card { cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vd-thumb {
+  position: relative; width: 100%; aspect-ratio: 16/9;
+  border-radius: 10px; overflow: hidden; background: #141b29;
+  border: 1px solid rgba(255,255,255,0.07);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+}
+.vd-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+.vd-card:hover .vd-thumb img { transform: scale(1.05); }
+.vd-dur {
+  position: absolute; right: 6px; bottom: 6px;
+  background: rgba(5,7,12,0.85); color: #fff;
+  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+}
+.vd-hov {
+  position: absolute; inset: 0; background: rgba(5,7,12,0.68);
+  backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  opacity: 0; transition: opacity .15s;
+}
 .vd-card:hover .vd-hov { opacity: 1; }
-.vd-hov button { border: none; border-radius: 4px; padding: 4px 7px; font-size: 10px; font-weight: 800; cursor: pointer; }
-.vd-ha { background: #00c2ff; color: #051018; } .vd-hb { background: #ff8a00; color: #180d00; } .vd-hq { background: #2a3142; color: #fff; }
-.vd-cinfo { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.vd-art { font-size: 11px; font-weight: 700; color: #ff8a00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-hov button { border: none; border-radius: 6px; padding: 5px 8px; font-size: 10px; font-weight: 800; cursor: pointer; }
+.vd-ha { background: #38bdf8; color: #051018; }
+.vd-hb { background: #ff8a00; color: #180d00; }
+.vd-hq { background: rgba(255,255,255,0.16); color: #fff; }
+.vd-cinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vd-art {
+  font-size: 11px; font-weight: 700; color: #ff8a00;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .vd-crow { display: flex; justify-content: space-between; gap: 4px; align-items: center; min-width: 0; }
-.vd-ctit { font-size: 11px; color: #eef1f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-ctit {
+  font-size: 11px; color: #dbe2f0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .vd-fav { background: transparent; border: none; color: #555e72; cursor: pointer; font-size: 12px; }
-.vd-fav.on { color: #ff2b55; }
-.vd-toast { position: fixed; bottom: 18px; right: 18px; background: #1c2333; color: #fff; border: 1px solid #ff6b00; padding: 8px 14px; border-radius: 8px; font-size: 12px; z-index: 1200; }
+.vd-fav.on { color: #ff2d55; }
 
-.vd-modal-back { position: fixed; inset: 0; background: rgba(3,5,9,.72); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 1100; }
-.vd-modal { width: 440px; max-width: 92vw; max-height: 82vh; overflow-y: auto; background: #121620; border: 1px solid #2a3244; border-radius: 12px; padding: 14px 16px; box-shadow: 0 20px 60px rgba(0,0,0,.7); }
+.vd-toast {
+  position: fixed; bottom: 18px; right: 18px;
+  background: rgba(18,24,38,0.95); color: #fff;
+  border: 1px solid rgba(255,122,26,0.6);
+  padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 600;
+  z-index: 1200; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+
+/* Modals */
+.vd-modal-back {
+  position: fixed; inset: 0; background: rgba(3,5,9,0.75);
+  backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 1100;
+}
+.vd-modal {
+  width: 450px; max-width: 92vw; max-height: 82vh; overflow-y: auto;
+  background: #111623; border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 14px; padding: 16px 18px;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.75);
+}
 .vd-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .vd-modal-head h3 { font-size: 14px; font-weight: 800; color: #ff8a00; margin: 0; }
 .vd-modal-x { background: transparent; border: none; color: #9aa3b5; font-size: 16px; cursor: pointer; }
-.vd-modal-body { font-size: 12px; color: #d2d8e6; line-height: 1.5; }
-.vd-modal-body h4 { font-size: 11px; font-weight: 800; color: #ff9d3b; margin: 12px 0 6px; letter-spacing: .4px; }
+.vd-modal-body { font-size: 12px; color: #d2d8e6; line-height: 1.55; }
+.vd-modal-body h4 {
+  font-size: 11px; font-weight: 800; color: #ff9d3b;
+  margin: 12px 0 6px; letter-spacing: 0.4px; text-transform: uppercase;
+}
 .vd-modal-body ol, .vd-modal-body ul { margin: 0 0 8px 18px; padding: 0; }
 .vd-modal-body li { margin-bottom: 4px; }
-.vd-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #1e2432; }
+.vd-set-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
 .vd-set-row span { font-size: 12px; color: #d2d8e6; }
-.vd-set-row input[type="range"] { flex: 1; max-width: 150px; accent-color: #ff6b00; }
-.vd-set-row input[type="checkbox"] { accent-color: #ff6b00; width: 15px; height: 15px; }
+.vd-set-row input[type="range"] { flex: 1; max-width: 150px; accent-color: #ff7a1a; }
+.vd-set-row input[type="checkbox"] { accent-color: #ff7a1a; width: 15px; height: 15px; }
 .vd-set-row b { color: #ff8a00; font-size: 11px; min-width: 36px; text-align: right; }
-.vd-set-note { font-size: 10.5px; color: #8b94a8; margin-top: 10px; }
+.vd-set-note { font-size: 10.5px; color: #8893ab; margin-top: 10px; }
 .vd-keys { width: 100%; border-collapse: collapse; }
-.vd-keys td { padding: 4px 6px; border-bottom: 1px solid #1e2432; font-size: 11.5px; }
+.vd-keys td { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 11.5px; }
 .vd-keys td:first-child { color: #ff9d3b; font-weight: 700; white-space: nowrap; width: 120px; }
-.vd-kbd { display: inline-block; background: #1b2130; border: 1px solid #2c3446; border-radius: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700; color: #eef1f7; }
+.vd-kbd {
+  display: inline-block; background: #1b2233; border: 1px solid #2d374e;
+  border-radius: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700; color: #eef1f7;
+}
 `;
 
 const CATALOG: Track[] = [
@@ -228,7 +549,9 @@ function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }
       <div className="vd-knob" style={{ width: size, height: size }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         title={`${label}: ${value}`}>
-        <div className="vd-knob-ring" style={{ background: `conic-gradient(from 225deg, ${color} 0deg, ${color} ${norm * 270}deg, #232a3a ${norm * 270}deg, #232a3a 360deg)` }} />
+        <div className="vd-knob-ring" style={{
+          background: `conic-gradient(from 225deg, ${color} 0deg, ${color} ${norm * 270}deg, rgba(255,255,255,0.12) ${norm * 270}deg, rgba(255,255,255,0.12) 360deg)`
+        }} />
         <div className="vd-knob-body">
           <div className="vd-knob-ind" style={{ transform: `rotate(${angle}deg)` }} />
         </div>
@@ -238,9 +561,7 @@ function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }
   );
 }
 
-function XYPad({ x, y, onChange, large = false }: {
-  x: number; y: number; onChange: (x: number, y: number) => void; large?: boolean;
-}) {
+function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number, y: number) => void; }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const active = useRef(false);
   const setFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -264,7 +585,7 @@ function XYPad({ x, y, onChange, large = false }: {
   return (
     <div>
       <div className="vd-xy-labels"><span>FLANGER</span><span>REVERB</span></div>
-      <div className={`vd-xy ${large ? "vd-xy-lg" : ""}`} ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      <div className="vd-xy" ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="vd-xy-grid" />
         <div className="vd-xy-line-v" style={{ left: `${x}%` }} />
         <div className="vd-xy-line-h" style={{ top: topPct }} />
@@ -288,11 +609,54 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onXY, onSync, accent, volume, onApi }: {
+function FxColumn({ deck, accent, onXY, onFx }: {
+  deck: DeckState; accent: string; onXY: (x: number, y: number) => void;
+  onFx: (k: FxKey, v: number) => void;
+}) {
+  const [sel, setSel] = useState<FxKey>("flanger");
+  const fxList: { k: FxKey; label: string }[] = [
+    { k: "flanger", label: "FLNG" },
+    { k: "echo", label: "ECHO" },
+    { k: "reverb", label: "REV" },
+    { k: "delay", label: "DLY" },
+  ];
+  const selVal = deck[sel];
+  const clickTab = (k: FxKey) => {
+    setSel(k);
+    if (deck[k] === 0) onFx(k, 50);
+  };
+  return (
+    <aside className="vd-fxcol">
+      <div className="vd-fx-head">FX</div>
+      <XYPad x={deck.flanger} y={deck.reverb} onChange={onXY} />
+      <div className="vd-fx-tabs">
+        {fxList.map(({ k, label }) => {
+          const on = deck[k] > 0;
+          return (
+            <button key={k} className={`vd-fx-tab ${on ? "on" : ""}`}
+              style={on ? { background: `linear-gradient(135deg, ${accent}, #ff5e00)` } : undefined}
+              onClick={() => clickTab(k)} title={`${k} ${on ? "ON" : "OFF"}`}>
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="vd-fx-mix">
+        <div className="lbl"><span>MIX · {sel.toUpperCase()}</span><b>{selVal}</b></div>
+        <input type="range" min={0} max={100} value={selVal}
+          onChange={(e) => onFx(sel, Number(e.target.value))}
+          style={{ accentColor: accent }} />
+      </div>
+    </aside>
+  );
+}
+
+function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, onXY, onFx, onSync, accent, volume, onApi }: {
   deckKey: "A" | "B"; deck: DeckState; accent: string; volume: number;
   onTogglePlay: (f?: boolean) => void; onSeek: (t: number, commit: boolean, d?: number) => void;
   onSpeed: (s: number) => void; onLoop: (l: number) => void;
-  onXY: (x: number, y: number) => void; onSync: () => void;
+  onHotCue: (n: number) => void; onXY: (x: number, y: number) => void;
+  onFx: (k: FxKey, v: number) => void; onSync: () => void;
   onApi: (key: string, api: YTPlayer) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -300,8 +664,6 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onXY, onSy
   const wantPlay = useRef(false);
   const volRef = useRef(volume);
   const [ready, setReady] = useState(false);
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef({ down: false, x: 0, s: 0 });
 
   useEffect(() => {
     onApi(deckKey, {
@@ -364,68 +726,89 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onXY, onSy
     return () => clearInterval(id);
   }, [deck.track, onSeek]);
 
-  const onDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).tagName === "INPUT") return;
-    if (stripRef.current) dragRef.current = { down: true, x: e.pageX, s: stripRef.current.scrollLeft };
-  };
-  const onMove = (e: React.MouseEvent) => { if (dragRef.current.down && stripRef.current) stripRef.current.scrollLeft = dragRef.current.s - (e.pageX - dragRef.current.x); };
-  const stop = () => { dragRef.current.down = false; };
-
   const prog = deck.duration > 0 ? Math.min(100, (deck.currentTime / deck.duration) * 100) : 0;
   const fmt = (s: number) => { const x = Math.max(0, Math.floor(s || 0)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
 
+  const tempoControl = (
+    <div className="vd-tempo" title="Tempo / Speed">
+      <span>TEMPO</span>
+      <input type="range" min={0.5} max={2} step={0.01} value={deck.speed}
+        onChange={(e) => onSpeed(Number(e.target.value))} style={{ accentColor: accent }} />
+      <b>{deck.speed.toFixed(2)}x</b>
+    </div>
+  );
+
   return (
     <div className="vd-deck">
-      <div className="vd-stage">
-        {!deck.track && (
-          <div className="vd-idle">
-            <div className="vd-vinyl" />
-            <div className="vd-idle-xy">
-              <XYPad x={deck.flanger} y={deck.reverb} onChange={onXY} large />
-            </div>
-          </div>
-        )}
-        <div ref={mountRef} className="vd-yt" style={{ opacity: deck.track ? 1 : 0 }} />
-        {deck.track && (
-          <>
-            <div className="vd-ovt">
-              <div className="vd-meta">
-                <div className="vd-title">{deck.track.title}</div>
-                <div className="vd-sub">{deck.track.artist} • {deck.bpm} BPM</div>
-              </div>
-              <div className="vd-icons"><button className="vd-ovb">CC</button><button className="vd-ovb">⚙</button></div>
-            </div>
-            <button className="vd-play" onClick={() => onTogglePlay()}>{deck.isPlaying ? "❚❚" : "▶"}</button>
-            <div className="vd-xy-overlay">
-              <XYPad x={deck.flanger} y={deck.reverb} onChange={onXY} />
-            </div>
-            <div className="vd-ovbot">
-              <span className="vd-time">{fmt(deck.currentTime)} / {fmt(deck.duration || 199)}</span>
-              <div className="vd-prog" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(((e.clientX - r.left) / r.width) * (deck.duration || 199), true); }}>
-                <div style={{ width: `${prog}%` }} />
-              </div>
-              <span className="vd-bpm">{deck.bpm} BPM</span>
-            </div>
-          </>
-        )}
+      <div className="vd-dhead">
+        <span className="vd-badge" style={{ background: accent }}>{deckKey}</span>
+        <span className="vd-dtitle">
+          {deck.track ? `${deck.track.title} — ${deck.track.artist}` : `Deck ${deckKey} — empty`}
+        </span>
+        <div className="vd-dmeta">
+          <span className="vd-pill bpm">{deck.bpm} BPM</span>
+          <span className="vd-pill">{fmt(deck.currentTime)} / {fmt(deck.duration || 0)}</span>
+        </div>
       </div>
 
-      <div className="vd-strip" ref={stripRef} onMouseDown={onDown} onMouseMove={onMove} onMouseLeave={stop} onMouseUp={stop}
-           onWheel={(e) => { if (stripRef.current) stripRef.current.scrollLeft += e.deltaY; }}>
-        <button className="vd-pad on" style={{ background: accent, color: "#06080c" }} onClick={() => onTogglePlay()}>{deck.isPlaying ? "PAUSE" : "PLAY"}</button>
-        <button className="vd-pad" onClick={() => { onSeek(0, true); onTogglePlay(true); }}>CUE</button>
-        <button className="vd-pad" onClick={onSync}>SYNC</button>
-        <div className="vd-sep" />
-        {[1, 2, 4, 8, 16].map((l) => (
-          <button key={l} className={`vd-pad ${deck.loop === l ? "on" : ""}`} onClick={() => onLoop(l)}>{l}</button>
-        ))}
-        <div className="vd-sep" />
-        <div className="vd-tempo" title="Tempo / Speed">
-          <span>TEMPO</span>
-          <input type="range" min={0.5} max={2} step={0.01} value={deck.speed}
-            onChange={(e) => onSpeed(Number(e.target.value))} style={{ accentColor: accent }} />
-          <b>{deck.speed.toFixed(2)}x</b>
+      <div className={`vd-dbody ${deckKey === "B" ? "rev" : ""}`}>
+        <FxColumn deck={deck} accent={accent} onXY={onXY} onFx={onFx} />
+
+        <div className="vd-stage">
+          {!deck.track && (
+            <div className="vd-idle">
+              <div className="vd-platter-wrap">
+                <div className="vd-platter" style={{ boxShadow: `0 0 42px ${accent}55, inset 0 0 18px rgba(0,0,0,0.9)` }} />
+                <div className="vd-tonearm" />
+              </div>
+              <div className="vd-idle-cap">Drag FX pad · Load a track below</div>
+            </div>
+          )}
+          <div ref={mountRef} className="vd-yt" style={{ opacity: deck.track ? 1 : 0 }} />
+          {deck.track && (
+            <>
+              <div className="vd-icons"><button className="vd-ovb">CC</button><button className="vd-ovb">⚙</button></div>
+              <button className="vd-play" onClick={() => onTogglePlay()}>{deck.isPlaying ? "❚❚" : "▶"}</button>
+              <div className="vd-ovbot">
+                <span className="vd-time">{fmt(deck.currentTime)} / {fmt(deck.duration || 199)}</span>
+                <div className="vd-prog" onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  onSeek(((e.clientX - r.left) / r.width) * (deck.duration || 199), true);
+                }}>
+                  <div style={{ width: `${prog}%` }} />
+                </div>
+              </div>
+            </>
+          )}
         </div>
+      </div>
+
+      <div className="vd-strip">
+        {deckKey === "A" && tempoControl}
+        {deckKey === "A" && <div className="vd-sep" />}
+
+        <button className="vd-pad" onClick={() => { onSeek(0, true); onTogglePlay(true); }}>CUE</button>
+        <button className="vd-pad big on" style={{ background: accent }} onClick={() => onTogglePlay()}>
+          {deck.isPlaying ? "❚❚" : "▶"}
+        </button>
+        <button className="vd-pad" onClick={onSync}>SYNC</button>
+
+        <div className="vd-sep" />
+        <span className="vd-lbl">LOOP</span>
+        {[1, 2, 4, 8, 16].map((l) => (
+          <button key={l} className={`vd-pad ${deck.loop === l ? "on" : ""}`}
+            style={deck.loop === l ? { background: accent } : undefined}
+            onClick={() => onLoop(l)}>{l}</button>
+        ))}
+
+        <div className="vd-sep" />
+        <span className="vd-lbl">HOT</span>
+        {[1, 2, 3, 4].map((n) => (
+          <button key={n} className="vd-pad" onClick={() => onHotCue(n)}>{n}</button>
+        ))}
+
+        {deckKey === "B" && <div className="vd-sep" />}
+        {deckKey === "B" && tempoControl}
       </div>
     </div>
   );
@@ -452,8 +835,13 @@ export default function App() {
 
   const showToast = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? "" : t)), 2200); };
 
-  const [deckA, setDeckA] = useState<DeckState>({ track: null, isPlaying: false, currentTime: 0, duration: 0, bpm: 102, speed: 1, loop: 4, echo: 0, reverb: 0, flanger: 25, low: 0, mid: 0, high: 0, filter: 100, gain: 100, level: 100 });
-  const [deckB, setDeckB] = useState<DeckState>({ track: null, isPlaying: false, currentTime: 0, duration: 0, bpm: 98, speed: 1, loop: 4, echo: 0, reverb: 0, flanger: 40, low: 0, mid: 0, high: 0, filter: 100, gain: 100, level: 100 });
+  const blank = (bpm: number): DeckState => ({
+    track: null, isPlaying: false, currentTime: 0, duration: 0, bpm,
+    speed: 1, loop: 4, flanger: 0, reverb: 0, echo: 0, delay: 0,
+    low: 0, mid: 0, high: 0, filter: 100, gain: 100, level: 100,
+  });
+  const [deckA, setDeckA] = useState<DeckState>(() => ({ ...blank(102), flanger: 25 }));
+  const [deckB, setDeckB] = useState<DeckState>(() => ({ ...blank(98), flanger: 40 }));
 
   const apiRef = useRef<{ A?: YTPlayer; B?: YTPlayer }>({});
   const onApi = (k: string, api: YTPlayer) => { if (k === "A") apiRef.current.A = api; else apiRef.current.B = api; };
@@ -496,6 +884,16 @@ export default function App() {
   const sync = (deck: "A" | "B") => {
     if (deck === "A") { setDeckB((d) => ({ ...d, bpm: deckA.bpm })); showToast("B synced to A"); }
     else { setDeckA((d) => ({ ...d, bpm: deckB.bpm })); showToast("A synced to B"); }
+  };
+
+  const hotCue = (deck: "A" | "B", n: number) => {
+    const cur = deck === "A" ? deckA : deckB;
+    const setter = deck === "A" ? setDeckA : setDeckB;
+    const d = cur.duration || 199;
+    const target = Math.max(0, ((n - 1) / 4) * d);
+    setter((x) => ({ ...x, currentTime: target }));
+    apiRef.current[deck]?.seek?.(target);
+    showToast(`Deck ${deck} → Hot Cue ${n}`);
   };
 
   useEffect(() => {
@@ -590,24 +988,24 @@ export default function App() {
     const draw = () => {
       tick++;
       const w = (c.width = c.clientWidth * 2); const h = (c.height = c.clientHeight * 2);
-      ctx.fillStyle = "#07090d"; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#06080d"; ctx.fillRect(0, 0, w, h);
       const bars = 180; const bw = w / bars; const mid = h / 2;
       const aA = deckA.isPlaying ? 1 : 0.35; const aB = deckB.isPlaying ? 1 : 0.35;
-      ctx.fillStyle = "#ff2b55";
+      ctx.fillStyle = "#ff2d55";
       for (let i = 0; i < bars; i++) {
         const x = i * bw;
         const wave = Math.abs(Math.sin(i * 0.23 + tick * 0.12 * (deckA.isPlaying ? 2.4 : 0.4))) * Math.abs(Math.cos(i * 0.07 + tick * 0.04));
-        const amp = (6 + wave * 42) * aA;
+        const amp = (6 + wave * 40) * aA;
         ctx.fillRect(x + 1, mid - 2 - amp, Math.max(2, bw - 2.2), amp);
       }
       ctx.fillStyle = "#ff8a00";
       for (let i = 0; i < bars; i++) {
         const x = i * bw;
         const wave = Math.abs(Math.cos(i * 0.21 + tick * 0.11 * (deckB.isPlaying ? 2.3 : 0.4))) * Math.abs(Math.sin(i * 0.06 + tick * 0.05));
-        const amp = (6 + wave * 42) * aB;
+        const amp = (6 + wave * 40) * aB;
         ctx.fillRect(x + 1, mid + 2, Math.max(2, bw - 2.2), amp);
       }
-      ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillRect(w * 0.5 - 1.5, 0, 3, h);
+      ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillRect(w * 0.5 - 1.5, 0, 3, h);
       raf = requestAnimationFrame(draw);
     };
     draw(); return () => cancelAnimationFrame(raf);
@@ -624,7 +1022,7 @@ export default function App() {
         </div>
         <div className="vd-hcenter">
           <button className={`vd-rec ${isRecording ? "on" : ""}`} onClick={toggleRecord} title="Record master (R)">
-            <span style={{ color: "#ff2b55" }}>●</span> {isRecording ? `REC ${fmtClock(recSeconds)}` : "REC"}
+            <span style={{ color: isRecording ? "#fff" : "#ff2d55" }}>●</span> {isRecording ? `REC ${fmtClock(recSeconds)}` : "REC"}
           </button>
           <button className="vd-ib" title="Settings" onClick={() => setSettingsOpen(true)}>⚙</button>
           <button className="vd-ib" title="Fullscreen (F)" onClick={toggleFs}>{isFs ? "🗗" : "⛶"}</button>
@@ -637,46 +1035,50 @@ export default function App() {
       <div className="vd-wave"><canvas ref={waveRef} /></div>
 
       <main className="vd-mid">
-        <Deck deckKey="A" deck={deckA} accent="#00c2ff" volume={volA} onApi={onApi}
+        <Deck deckKey="A" deck={deckA} accent="#38bdf8" volume={volA} onApi={onApi}
           onTogglePlay={(f) => toggle("A", f)}
           onSeek={(t, _c, d) => setDeckA((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
           onSpeed={(s) => setDeckA((x) => ({ ...x, speed: s }))}
           onLoop={(l) => setDeckA((x) => ({ ...x, loop: l }))}
+          onHotCue={(n) => hotCue("A", n)}
           onXY={(x, y) => setDeckA((d) => ({ ...d, flanger: x, reverb: y }))}
+          onFx={(k, v) => setDeckA((d) => ({ ...d, [k]: v }))}
           onSync={() => sync("A")} />
 
         <section className="vd-mix">
-          <h4>MIXER</h4>
+          <h4>Mixer</h4>
           <div className="vd-mix-mid">
-            <div className="vd-knob-grid">
-              <Knob label="Hi" value={deckA.high} min={-12} max={12} color="#00c2ff" onChange={(v) => setDeckA((d) => ({ ...d, high: v }))} />
-              <Knob label="Mid" value={deckA.mid} min={-12} max={12} color="#00c2ff" onChange={(v) => setDeckA((d) => ({ ...d, mid: v }))} />
-              <Knob label="Lo" value={deckA.low} min={-12} max={12} color="#ff2b55" onChange={(v) => setDeckA((d) => ({ ...d, low: v }))} />
-              <Knob label="Filter" value={deckA.filter} min={0} max={100} color="#ff8a00" onChange={(v) => setDeckA((d) => ({ ...d, filter: v }))} />
+            <div className="vd-eq-col">
+              <Knob label="Hi" value={deckA.high} min={-12} max={12} color="#38bdf8" size={32} onChange={(v) => setDeckA((d) => ({ ...d, high: v }))} />
+              <Knob label="Mid" value={deckA.mid} min={-12} max={12} color="#38bdf8" size={32} onChange={(v) => setDeckA((d) => ({ ...d, mid: v }))} />
+              <Knob label="Lo" value={deckA.low} min={-12} max={12} color="#ff2d55" size={32} onChange={(v) => setDeckA((d) => ({ ...d, low: v }))} />
+              <Knob label="Filter" value={deckA.filter} min={0} max={100} color="#ff8a00" size={32} onChange={(v) => setDeckA((d) => ({ ...d, filter: v }))} />
             </div>
 
             <div className="vd-fadcol">
               <div className="vd-fad">
                 <div className="vd-fad-slider">
                   <input type="range" min={0} max={100} value={deckA.level}
-                    onChange={(e) => setDeckA((d) => ({ ...d, level: Number(e.target.value) }))} style={{ accentColor: "#00c2ff" }} />
+                    onChange={(e) => setDeckA((d) => ({ ...d, level: Number(e.target.value) }))}
+                    style={{ accentColor: "#38bdf8" }} />
                 </div>
                 <span>A</span>
               </div>
               <div className="vd-fad">
                 <div className="vd-fad-slider">
                   <input type="range" min={0} max={100} value={deckB.level}
-                    onChange={(e) => setDeckB((d) => ({ ...d, level: Number(e.target.value) }))} style={{ accentColor: "#ff8a00" }} />
+                    onChange={(e) => setDeckB((d) => ({ ...d, level: Number(e.target.value) }))}
+                    style={{ accentColor: "#ff8a00" }} />
                 </div>
                 <span>B</span>
               </div>
             </div>
 
-            <div className="vd-knob-grid">
-              <Knob label="Hi" value={deckB.high} min={-12} max={12} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, high: v }))} />
-              <Knob label="Mid" value={deckB.mid} min={-12} max={12} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, mid: v }))} />
-              <Knob label="Lo" value={deckB.low} min={-12} max={12} color="#ff2b55" onChange={(v) => setDeckB((d) => ({ ...d, low: v }))} />
-              <Knob label="Filter" value={deckB.filter} min={0} max={100} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, filter: v }))} />
+            <div className="vd-eq-col">
+              <Knob label="Hi" value={deckB.high} min={-12} max={12} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, high: v }))} />
+              <Knob label="Mid" value={deckB.mid} min={-12} max={12} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, mid: v }))} />
+              <Knob label="Lo" value={deckB.low} min={-12} max={12} color="#ff2d55" size={32} onChange={(v) => setDeckB((d) => ({ ...d, low: v }))} />
+              <Knob label="Filter" value={deckB.filter} min={0} max={100} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, filter: v }))} />
             </div>
           </div>
 
@@ -691,7 +1093,9 @@ export default function App() {
           onSeek={(t, _c, d) => setDeckB((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
           onSpeed={(s) => setDeckB((x) => ({ ...x, speed: s }))}
           onLoop={(l) => setDeckB((x) => ({ ...x, loop: l }))}
+          onHotCue={(n) => hotCue("B", n)}
           onXY={(x, y) => setDeckB((d) => ({ ...d, flanger: x, reverb: y }))}
+          onFx={(k, v) => setDeckB((d) => ({ ...d, [k]: v }))}
           onSync={() => sync("B")} />
       </main>
 
@@ -727,7 +1131,7 @@ export default function App() {
             <div style={{ padding: 12, overflowY: "auto" }}>
               {queue.length === 0 ? <div style={{ color: "#8b94a8", padding: 20, textAlign: "center" }}>Queue is empty.</div> :
                 queue.map((t, i) => (
-                  <div key={i} style={{ padding: 6, background: "#121620", borderRadius: 6, marginBottom: 6, display: "flex", justifyContent: "space-between", fontSize: 12, cursor: "pointer" }} onClick={() => loadTrack("A", t, true)}>
+                  <div key={i} style={{ padding: 8, background: "#121826", borderRadius: 8, marginBottom: 6, display: "flex", justifyContent: "space-between", fontSize: 12, cursor: "pointer", border: "1px solid rgba(255,255,255,0.06)" }} onClick={() => loadTrack("A", t, true)}>
                     <span>{i + 1}. {t.title}</span><span style={{ color: "#ff8a00" }}>{t.artist}</span>
                   </div>
                 ))}
@@ -764,15 +1168,16 @@ export default function App() {
 
       {helpOpen && (
         <Modal title="Help & Shortcuts" onClose={() => setHelpOpen(false)}>
-          <h4>QUICK START</h4>
+          <h4>Quick Start</h4>
           <ol>
             <li>Click any thumbnail to load and play instantly on Deck A (hover for Play A / Play B / + Queue).</li>
-            <li>Each deck has its own <b>XY FX pad</b>: next to the spinning vinyl when idle, and as a compact overlay (bottom-left) when a video is playing. X = Flanger, Y = Reverb.</li>
-            <li>Center mixer has 4 knobs per deck (Hi / Mid / Lo / Filter), A/B vertical faders, and the CROSSFADER.</li>
-            <li>Slide the <b>CROSSFADER</b> (or use ← / →) to blend Deck A and Deck B.</li>
-            <li>Use the <b>TEMPO</b> slider at the end of each deck strip to change playback speed.</li>
+            <li>Each deck has its own <b>FX column</b> on the outer flank: drag the FLANGER / REVERB cross, or tap FLNG / ECHO / REV / DLY tabs and the MIX slider.</li>
+            <li>Idle decks show the spinning platter next to the FX pad.</li>
+            <li><b>Tempo</b> slider sits at the outer end of each bottom strip (left of Deck A, right of Deck B).</li>
+            <li>Center mixer has 4 knobs per deck (Hi / Mid / Lo / Filter), A/B faders, and CROSSFADER.</li>
+            <li>Bottom strip: CUE, play/pause, SYNC, LOOP 1–16, HOT cues 1–4.</li>
           </ol>
-          <h4>KEYBOARD SHORTCUTS</h4>
+          <h4>Keyboard Shortcuts</h4>
           <table className="vd-keys">
             <tbody>
               <tr><td><span className="vd-kbd">Space</span></td><td>Play / Pause Deck A</td></tr>
@@ -784,8 +1189,6 @@ export default function App() {
               <tr><td><span className="vd-kbd">Esc</span></td><td>Close dialogs</td></tr>
             </tbody>
           </table>
-          <h4>RECORDING</h4>
-          <p>Click <b>REC</b> (or press R). The browser will ask you to share a screen/tab — choose <b>This Tab</b> and tick <b>Share tab audio</b>. When you stop, a <code>.webm</code> file downloads automatically. If you deny audio sharing, a simulated timer runs instead.</p>
         </Modal>
       )}
 
@@ -808,7 +1211,7 @@ export default function App() {
             <span>Normalize audio</span>
             <input type="checkbox" checked={normalize} onChange={(e) => setNormalize(e.target.checked)} />
           </div>
-          <p className="vd-set-note">Audio is streamed from YouTube. Master Volume, crossfader, per-deck A/B faders affect real playback volume. EQ/FX knobs and XY pad are performance controls (visual only for streamed YouTube audio).</p>
+          <p className="vd-set-note">Streamed YouTube playback volume responds to Master Volume, crossfader, and per-deck A/B faders. EQ/FX knobs and pads are performance controls.</p>
         </Modal>
       )}
 
