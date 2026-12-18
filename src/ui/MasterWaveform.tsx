@@ -23,7 +23,7 @@ function Row({ deck, engineRef }: { deck: DeckId; engineRef: React.RefObject<Aud
 
   return (
     <div
-      className={`mw-row ${masterDeck === deck ? 'master' : ''} ${d.playing ? 'playing' : ''}`}
+      className={`mw-row ${masterDeck === deck ? 'master' : ''} ${d.playing ? 'playing' : ''} acc-${deck}`}
       data-deck={deck}
     >
       <ScrollingWaveform

@@ -6,6 +6,7 @@ import { SpinDisk } from './SpinDisk';
 import { DeckVideo } from './DeckVideo';
 import { VerticalFader } from './VerticalFader';
 import * as StemsMod from './Stems';
+import { useUiStore } from '../store/uiStore';
 import type { AudioEngine } from '../engine/AudioEngine';
 
 const StemsComp: any = (StemsMod as any).Stems ?? (StemsMod as any).default ?? null;
@@ -66,6 +67,7 @@ export function Deck({ deck, label, engineRef, otherDeck }: Props) {
   const setDeck = useDeckStore((s) => s.setDeck);
   const masterDeck = useDeckStore((s) => s.masterDeck);
   const setMasterDeck = useDeckStore((s) => s.setMasterDeck);
+  const toggleMobileSources = useUiStore((s) => s.toggleMobileSources);
 
   const [pos, setPos] = useState(0);
   const [showRemaining, setShowRemaining] = useState(false);
@@ -278,13 +280,26 @@ export function Deck({ deck, label, engineRef, otherDeck }: Props) {
       <div className="deck-main-area">
         <div className="deck-stage">
           {videoId ? (
-            <DeckVideo
-              key={videoId}
-              videoId={videoId}
-              playing={state.playing}
-              tempo={state.tempo}
-              getPosition={() => posRef.current}
-            />
+            <>
+              <DeckVideo
+                key={videoId}
+                videoId={videoId}
+                playing={state.playing}
+                tempo={state.tempo}
+                getPosition={() => posRef.current}
+              />
+              <button
+                type="button"
+                className="deck-video-music-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMobileSources();
+                }}
+                title="Open music library"
+              >
+                ♪
+              </button>
+            </>
           ) : (
             <div className="deck-jog-wrap">
               <SpinDisk
@@ -297,6 +312,18 @@ export function Deck({ deck, label, engineRef, otherDeck }: Props) {
                 label={label}
                 artwork={artwork}
               />
+              <button
+                type="button"
+                className="deck-wheel-music-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMobileSources();
+                }}
+                title="Open music library"
+              >
+                <span className="deck-wheel-music-icon">♪</span>
+                <span className="deck-wheel-music-label">MUSIC</span>
+              </button>
             </div>
           )}
           {state.playing && state.bpm > 0 && (

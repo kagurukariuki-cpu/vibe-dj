@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 
 interface Props {
   position: number;
@@ -8,10 +8,11 @@ interface Props {
   onScrub?: (position: number) => void;
   label?: string;
   duration?: number;
+  artwork?: string | null;
 }
 
 const RPM = 33.33;
-const DEG_PER_SEC = RPM * 6;
+const DEG_PER_SEC = RPM * 6; // 33.33 RPM ≈ 200°/s
 
 export function SpinDisk({
   position,
@@ -21,63 +22,177 @@ export function SpinDisk({
   onScrub,
   label = 'A',
   duration = 0,
+  artwork = null,
 }: Props) {
   const uid = useId().replace(/:/g, '');
   const vinylId = `vinyl-${uid}`;
   const centerId = `center-${uid}`;
   const ringId = `ring-${uid}`;
   const glowId = `glow-${uid}`;
+  const artClip = `artclip-${uid}`;
 
-  const [tick, setTick] = useState(0);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const rotorRef = useRef<SVGGElement | null>(null);
+  const angleRef = useRef(0);
+  const prevPosRef = useRef(typeof position === 'number' && isFinite(position) ? position : 0);
+  const holdingRef = useRef(false);
+
+  const dragRef = useRef({
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    startPos: 0,
+    startAngle: 0,
+    lastPointerAngle: 0,
+    totalDelta: 0,
+    moved: false,
+    downAt: 0,
+  });
+
+  const applyRotation = () => {
+    const el = rotorRef.current;
+    if (el) el.style.transform = `rotate(${angleRef.current}deg)`;
+  };
 
   useEffect(() => {
-    if (!playing) return;
-    let raf = 0;
-    const t = () => {
-      setTick((x) => x + 1);
-      raf = requestAnimationFrame(t);
-    };
-    raf = requestAnimationFrame(t);
-    return () => cancelAnimationFrame(raf);
-  }, [playing]);
+    const pos = typeof position === 'number' && isFinite(position) ? position : 0;
 
-  const angle = useMemo(() => {
-    if (position > 0) return (position * DEG_PER_SEC) % 360;
-    if (playing) return ((performance.now() / 1000) * DEG_PER_SEC) % 360;
-    return 0;
-  }, [position, playing, tick]);
+    if (holdingRef.current) {
+      prevPosRef.current = pos;
+      return;
+    }
+
+    const prev = prevPosRef.current;
+    const delta = pos - prev;
+    prevPosRef.current = pos;
+
+    if (delta === 0 || !isFinite(delta)) {
+      applyRotation();
+      return;
+    }
+
+    if (Math.abs(delta) < 0.75) {
+      angleRef.current += delta * DEG_PER_SEC;
+    } else {
+      angleRef.current = (pos * DEG_PER_SEC) % 360;
+    }
+
+    applyRotation();
+  }, [position]);
+
+  useEffect(() => {
+    applyRotation();
+  }, [artwork, label]);
+
+  const pointerAngle = (clientX: number, clientY: number) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return 0;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    return (Math.atan2(clientY - cy, clientX - cx) * 180) / Math.PI;
+  };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!onScrub || duration <= 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
-    const startX = e.clientX;
-    const startPos = position;
+    e.stopPropagation();
     const el = e.currentTarget;
     el.setPointerCapture?.(e.pointerId);
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const next = Math.max(
+
+    holdingRef.current = true;
+    const pos = typeof position === 'number' && isFinite(position) ? position : 0;
+    const pa = pointerAngle(e.clientX, e.clientY);
+
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      startPos: pos,
+      startAngle: angleRef.current,
+      lastPointerAngle: pa,
+      totalDelta: 0,
+      moved: false,
+      downAt: performance.now(),
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.hypot(dx, dy) > 5) d.moved = true;
+
+    let deltaAng = 0;
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (rect) {
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const radius = Math.hypot(e.clientX - cx, e.clientY - cy);
+      const stepX = e.clientX - d.lastX;
+      d.lastX = e.clientX;
+
+      if (radius > rect.width * 0.12) {
+        const pa = pointerAngle(e.clientX, e.clientY);
+        let step = pa - d.lastPointerAngle;
+        if (step > 180) step -= 360;
+        if (step < -180) step += 360;
+        deltaAng = step;
+        d.lastPointerAngle = pa;
+      } else {
+        deltaAng = stepX * 1.5;
+      }
+    }
+
+    d.totalDelta += deltaAng;
+    angleRef.current = d.startAngle + d.totalDelta;
+    applyRotation();
+
+    if (onScrub && duration > 0) {
+      const nextPos = Math.max(
         0,
-        Math.min(duration, startPos + (dx / 240) * Math.max(duration * 0.2, 10))
+        Math.min(duration, d.startPos + d.totalDelta / DEG_PER_SEC)
       );
-      onScrub(next);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+      onScrub(nextPos);
+    }
+  };
+
+  const endDrag = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+
+    d.active = false;
+    holdingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {}
+
+    const elapsed = performance.now() - d.downAt;
+    if (!d.moved && elapsed < 400) {
+      onTogglePlay?.();
+    } else {
+      const pos = typeof position === 'number' && isFinite(position) ? position : 0;
+      prevPosRef.current = pos;
+    }
   };
 
   return (
     <svg
+      ref={svgRef}
       className={`platter ${onTogglePlay ? 'clickable' : ''} ${playing ? 'spinning' : ''}`}
       viewBox="-120 -120 240 240"
       width={size}
       height={size}
-      onClick={onTogglePlay}
       onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <defs>
         <radialGradient id={vinylId} cx="50%" cy="50%" r="50%">
@@ -86,14 +201,14 @@ export function SpinDisk({
           <stop offset="100%" stopColor="#020306" />
         </radialGradient>
         <radialGradient id={centerId} cx="50%" cy="45%" r="55%">
-          <stop offset="0%" stopColor="#8b3dff" />
-          <stop offset="55%" stopColor="#4c1d95" />
-          <stop offset="100%" stopColor="#1e1b4b" />
+          <stop offset="0%" style={{ stopColor: 'var(--deck-color, #8b3dff)' }} />
+          <stop offset="55%" style={{ stopColor: 'var(--deck-color-2, #4c1d95)' }} />
+          <stop offset="100%" stopColor="#0a0a14" />
         </radialGradient>
         <linearGradient id={ringId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#f472b6" />
-          <stop offset="50%" stopColor="#a855f7" />
-          <stop offset="100%" stopColor="#38bdf8" />
+          <stop offset="0%" style={{ stopColor: 'var(--deck-color, #f472b6)' }} />
+          <stop offset="50%" style={{ stopColor: 'var(--deck-color-2, #a855f7)' }} />
+          <stop offset="100%" style={{ stopColor: 'var(--deck-color-3, #38bdf8)' }} />
         </linearGradient>
         <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur stdDeviation="4" result="blur" />
@@ -102,15 +217,14 @@ export function SpinDisk({
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
+        <clipPath id={artClip}>
+          <circle r="34" />
+        </clipPath>
       </defs>
 
-      {/* Outer shadow */}
       <circle cx="4" cy="8" r="116" fill="rgba(0,0,0,0.75)" />
-
-      {/* Outer metallic bezel with tick ring like reference hardware */}
       <circle r="115" fill="#0c0e16" stroke="rgba(255,255,255,0.12)" strokeWidth="1.5" />
 
-      {/* Tick marks around perimeter */}
       {Array.from({ length: 60 }).map((_, i) => {
         const a = (i / 60) * Math.PI * 2;
         const major = i % 5 === 0;
@@ -129,7 +243,6 @@ export function SpinDisk({
         );
       })}
 
-      {/* Glowing accent arc (like reference purple/pink ring) */}
       <circle
         r="99"
         fill="none"
@@ -140,18 +253,15 @@ export function SpinDisk({
         filter={`url(#${glowId})`}
         opacity="0.95"
       />
-      <circle
-        r="96"
-        fill="none"
-        stroke="rgba(255,255,255,0.12)"
-        strokeWidth="1.5"
-      />
+      <circle r="96" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1.5" />
 
-      {/* Rotating vinyl disc + strobe dots */}
-      <g style={{ transform: `rotate(${angle}deg)`, transformOrigin: 'center' }}>
+      <g
+        ref={rotorRef}
+        className="platter-rotor"
+        style={{ transformOrigin: 'center' }}
+      >
         <circle r="94" fill={`url(#${vinylId})`} />
 
-        {/* Vinyl grooves */}
         {Array.from({ length: 9 }).map((_, i) => (
           <circle
             key={i}
@@ -162,7 +272,6 @@ export function SpinDisk({
           />
         ))}
 
-        {/* Strobe dots */}
         {Array.from({ length: 16 }).map((_, i) => {
           const a = (i / 16) * Math.PI * 2;
           return (
@@ -176,37 +285,46 @@ export function SpinDisk({
           );
         })}
 
-        {/* Inner circular ring */}
         <circle r="62" fill="#0d1018" stroke="rgba(255,255,255,0.1)" strokeWidth="1" />
 
-        {/* Center glowing button with '+' like reference image */}
-        <circle r="44" fill={`url(#${centerId})`} stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" />
-        <circle r="37" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-        <text
-          x="0"
-          y="4"
-          textAnchor="middle"
-          fill="#ffffff"
-          fontSize="24"
-          fontWeight="300"
-          opacity="0.9"
-        >
-          +
-        </text>
-        <text
-          x="0"
-          y="21"
-          textAnchor="middle"
-          fill="rgba(255,255,255,0.75)"
-          fontSize="7.5"
-          fontWeight="900"
-          letterSpacing="1.5"
-        >
-          DECK {label}
-        </text>
+        {artwork ? (
+          <>
+            <circle r="44" fill="#0b0d14" stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" />
+            <image
+              href={artwork}
+              x="-34"
+              y="-34"
+              width="68"
+              height="68"
+              preserveAspectRatio="xMidYMid slice"
+              clipPath={`url(#${artClip})`}
+            />
+            <circle r="34" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="1.5" />
+            <circle r="6.5" fill="#0a0a0d" />
+            <circle r="2.4" fill="#000" />
+          </>
+        ) : (
+          <>
+            <circle r="44" fill={`url(#${centerId})`} stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" />
+            <circle r="37" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+            <text x="0" y="4" textAnchor="middle" fill="#ffffff" fontSize="24" fontWeight="300" opacity="0.9">
+              +
+            </text>
+            <text
+              x="0"
+              y="21"
+              textAnchor="middle"
+              fill="rgba(255,255,255,0.75)"
+              fontSize="7.5"
+              fontWeight="900"
+              letterSpacing="1.5"
+            >
+              DECK {label}
+            </text>
+          </>
+        )}
       </g>
 
-      {/* Fixed top position triangle */}
       <polygon points="0,-117 5,-107 -5,-107" fill="#ffffff" opacity="0.85" />
     </svg>
   );

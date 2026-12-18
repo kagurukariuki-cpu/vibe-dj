@@ -4,14 +4,13 @@ import type { AudioEngine } from '../engine/AudioEngine';
 
 interface Props {
   engineRef: React.RefObject<AudioEngine | null>;
-  deck?: DeckId;
+  deck: DeckId;
   peaks: Float32Array | null;
   duration: number;
   playing: boolean;
   bpm?: number;
   accent?: 'A' | 'B' | 'master';
-  height?: number;
-  variant?: 'master' | 'deck';
+  onSeek?: (t: number) => void;
 }
 
 export function ScrollingWaveform({
@@ -21,10 +20,11 @@ export function ScrollingWaveform({
   duration,
   playing,
   bpm = 0,
-  accent = 'master',
-  variant = 'deck',
+  accent = 'A',
+  onSeek,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const draggingRef = useRef(false);
 
   useEffect(() => {
     let raf = 0;
@@ -40,7 +40,6 @@ export function ScrollingWaveform({
         raf = requestAnimationFrame(draw);
         return;
       }
-
       if (Math.abs(rect.width - lastW) > 0.5 || Math.abs(rect.height - lastH) > 0.5) {
         dpr = window.devicePixelRatio || 1;
         canvas.width = Math.round(rect.width * dpr);
@@ -48,7 +47,6 @@ export function ScrollingWaveform({
         lastW = rect.width;
         lastH = rect.height;
       }
-
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -57,133 +55,138 @@ export function ScrollingWaveform({
       const h = rect.height;
       const mid = h / 2;
 
-      // Background
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      if (accent === 'A') {
-        bg.addColorStop(0, '#0b1220');
-        bg.addColorStop(1, '#05070d');
-      } else if (accent === 'B') {
-        bg.addColorStop(0, '#120b17');
-        bg.addColorStop(1, '#07050a');
-      } else {
-        bg.addColorStop(0, '#0d111a');
-        bg.addColorStop(1, '#03050a');
-      }
-      ctx.fillStyle = bg;
+      ctx.fillStyle = '#03050b';
       ctx.fillRect(0, 0, w, h);
 
-      const pos = deck ? (engineRef.current?.getDeckPosition(deck) ?? 0) : 0;
-      const hasPeaks = !!peaks && peaks.length > 0 && duration > 0;
+      const pos = engineRef.current?.getDeckPosition(deck) ?? 0;
+      const has = !!peaks && peaks.length > 0 && duration > 0;
       const now = performance.now() / 1000;
 
-      // Window length in seconds
-      const windowSec = hasPeaks ? Math.min(duration, Math.max(10, duration * 0.22)) : 12;
-      const playheadX = variant === 'master' ? w * 0.5 : w * 0.42;
-
-      if (hasPeaks) {
-        const n = peaks.length;
-        const tStart = pos - (playheadX / w) * windowSec;
-        const tEnd = tStart + windowSec;
-        const barW = 2;
-        const step = barW + 1;
-
-        for (let x = 0; x < w; x += step) {
-          const frac = (x + barW / 2) / w;
-          const t = tStart + frac * windowSec;
-          const inRange = t >= 0 && t <= duration;
-
-          let amp = 0;
-          if (inRange) {
-            const idx = Math.min(n - 1, Math.max(0, Math.floor((t / duration) * n)));
-            amp = Math.max(0.03, Math.min(1, peaks[idx] || 0));
-          } else if (!playing) {
-            // Gentle idle ripple even off-track
-            amp = 0.05 + 0.03 * Math.sin(x * 0.05 + now * 2);
-          }
-
-          const barH = Math.max(2, amp * (h * 0.86));
-          const passed = t < pos && inRange;
-
-          let color = '#64748b';
-          if (accent === 'A') {
-            color = passed ? '#ff8a00' : '#ff4da6';
-          } else if (accent === 'B') {
-            color = passed ? '#00d0ff' : '#7c6cff';
-          } else {
-            // master blend: orange left, cyan right
-            color = x < w / 2
-              ? passed ? '#ff9500' : '#ff4da6'
-              : passed ? '#00d0ff' : '#7c6cff';
-          }
-
-          ctx.fillStyle = color;
-          ctx.globalAlpha = inRange ? 0.92 : 0.25;
-          ctx.fillRect(x, mid - barH / 2, barW, barH);
-        }
-        ctx.globalAlpha = 1;
-
-        // Beat grid ticks if BPM known
-        if (bpm > 0) {
-          const beatSec = 60 / bpm;
-          const firstBeat = Math.ceil(tStart / beatSec) * beatSec;
-          for (let bt = firstBeat; bt <= tEnd; bt += beatSec) {
-            const bx = ((bt - tStart) / windowSec) * w;
-            const beatNum = Math.round(bt / beatSec);
-            const isBar = beatNum % 4 === 0;
-            ctx.strokeStyle = isBar
-              ? 'rgba(255,255,255,0.22)'
-              : 'rgba(255,255,255,0.08)';
-            ctx.lineWidth = isBar ? 1.2 : 0.8;
-            ctx.beginPath();
-            ctx.moveTo(bx, 0);
-            ctx.lineTo(bx, h);
-            ctx.stroke();
-          }
-        }
-      } else {
-        // Animated idle waveform so it visibly moves like YouDJ/VDJ
-        const barW = 2;
-        const step = barW + 2;
-        const shift = (now * 42) % step;
+      if (!has) {
+        const step = 3;
+        const shift = (now * 26) % step;
+        ctx.fillStyle = accent === 'B' ? 'rgba(255,77,166,0.35)' : 'rgba(255,149,0,0.35)';
         for (let x = -step; x < w + step; x += step) {
           const px = x - shift;
           const wave =
-            0.25 +
-            0.2 * Math.sin((px + now * 80) * 0.035) +
-            0.14 * Math.sin((px - now * 60) * 0.09);
-          const barH = Math.max(3, wave * h * 0.8);
-          ctx.fillStyle = accent === 'B' ? 'rgba(255,149,0,0.55)' : 'rgba(0,208,255,0.55)';
-          ctx.fillRect(px, mid - barH / 2, barW, barH);
+            0.18 +
+            0.14 * Math.sin((px + now * 60) * 0.04) +
+            0.08 * Math.sin((px - now * 40) * 0.1);
+          const bh = Math.max(2, wave * h * 0.85);
+          ctx.fillRect(px, mid - bh / 2, 2, bh);
         }
+      } else {
+        const n = peaks!.length;
+        const playX = Math.max(0, Math.min(w, (pos / duration) * w));
+
+        for (let x = 0; x < w; x += 2) {
+          const idx = Math.min(n - 1, Math.max(0, Math.floor((x / w) * n)));
+          let amp = peaks![idx] || 0;
+          if (amp < 0) amp = 0;
+          amp = Math.pow(amp, 0.75);
+          const bh = Math.max(1.6, amp * h * 0.94);
+
+          const grad = ctx.createLinearGradient(0, mid - bh / 2, 0, mid + bh / 2);
+          if (accent === 'B') {
+            if (x < playX) {
+              grad.addColorStop(0, '#ffd6ea');
+              grad.addColorStop(0.5, '#ff1f6b');
+              grad.addColorStop(1, '#ffd6ea');
+            } else {
+              grad.addColorStop(0, 'rgba(255,255,255,0.45)');
+              grad.addColorStop(0.5, 'rgba(120,130,160,0.55)');
+              grad.addColorStop(1, 'rgba(255,255,255,0.45)');
+            }
+          } else {
+            if (x < playX) {
+              grad.addColorStop(0, '#ffe38a');
+              grad.addColorStop(0.5, '#ff3b30');
+              grad.addColorStop(1, '#ffe38a');
+            } else {
+              grad.addColorStop(0, 'rgba(255,255,255,0.45)');
+              grad.addColorStop(0.5, 'rgba(110,120,150,0.55)');
+              grad.addColorStop(1, 'rgba(255,255,255,0.45)');
+            }
+          }
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, mid - bh / 2, 2, bh);
+        }
+
+        if (bpm > 0) {
+          const beatSec = 60 / bpm;
+          const totalBeats = duration / beatSec;
+          const stepBeats = totalBeats > 220 ? 4 : totalBeats > 90 ? 2 : 1;
+          for (let b = 0; b < 4000; b++) {
+            const t = b * stepBeats * beatSec;
+            if (t > duration) break;
+            const x = (t / duration) * w;
+            const isBar = (b * stepBeats) % 4 === 0;
+            ctx.strokeStyle = isBar ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
+            ctx.lineWidth = isBar ? 1.1 : 0.7;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+            ctx.stroke();
+          }
+        }
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(playX, 0);
+        ctx.lineTo(playX, h);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(playX - 4, 0);
+        ctx.lineTo(playX + 4, 0);
+        ctx.lineTo(playX, 6);
+        ctx.closePath();
+        ctx.fill();
       }
-
-      // Center / fixed playhead line
-      ctx.strokeStyle = accent === 'A'
-        ? '#ff8a00'
-        : accent === 'B'
-        ? '#ff9500'
-        : '#ffffff';
-      ctx.lineWidth = variant === 'master' ? 2 : 1.6;
-      ctx.beginPath();
-      ctx.moveTo(playheadX, 0);
-      ctx.lineTo(playheadX, h);
-      ctx.stroke();
-
-      // Playhead marker cap
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(playheadX - 4, 0);
-      ctx.lineTo(playheadX + 4, 0);
-      ctx.lineTo(playheadX, 6);
-      ctx.closePath();
-      ctx.fill();
 
       raf = requestAnimationFrame(draw);
     };
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [engineRef, deck, peaks, duration, playing, bpm, accent, variant]);
+  }, [engineRef, deck, peaks, duration, playing, bpm, accent]);
 
-  return <canvas ref={canvasRef} className="scroll-wave-canvas" />;
+  const seekFromX = (clientX: number) => {
+    const c = canvasRef.current;
+    if (!c || !onSeek || duration <= 0) return;
+    const r = c.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    onSeek(ratio * duration);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!onSeek || duration <= 0) return;
+    e.preventDefault();
+    draggingRef.current = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    seekFromX(e.clientX);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!draggingRef.current) return;
+    seekFromX(e.clientX);
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    draggingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {}
+  };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="scroll-wave-canvas"
+      style={{ cursor: onSeek && duration > 0 ? 'pointer' : 'default' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    />
+  );
 }

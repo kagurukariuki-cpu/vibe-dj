@@ -1,4 +1,5 @@
-const SERVER = 'http://localhost:3001';
+const envUrl = (import.meta as any).env?.VITE_SERVER_URL as string | undefined;
+const SERVER = (envUrl && envUrl.replace(/\/+$/, '')) || 'http://localhost:3001';
 
 export interface YouTubeSearchResult {
   title: string;

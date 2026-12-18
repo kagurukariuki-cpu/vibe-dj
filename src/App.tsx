@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './engine/AudioEngine';
+import { Sampler } from './engine/Sampler';
 import { FileSource } from './engine/sources/FileSource';
 import { computePeaks } from './engine/peaks';
 import { analyzeBpm } from './engine/analyzer';
@@ -16,6 +17,7 @@ import { ShortcutsOverlay } from './ui/ShortcutsOverlay';
 import { useDeckStore, type DeckId, CUE_COUNT } from './store/deckStore';
 import { useLibraryStore, type LibraryTrack } from './store/libraryStore';
 import { usePlaylistStore } from './store/playlistStore';
+import { useUiStore } from './store/uiStore';
 import './App.css';
 
 function computeRms(buffer: AudioBuffer): number {
@@ -39,6 +41,7 @@ function computeRms(buffer: AudioBuffer): number {
 
 function App() {
   const engineRef = useRef<AudioEngine | null>(null);
+  const samplerRef = useRef<Sampler | null>(null);
   const setDeck = useDeckStore((s) => s.setDeck);
   const advancingRef = useRef(false);
 
@@ -47,15 +50,70 @@ function App() {
   const draggingRef = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
+  const mobileSourcesOpen = useUiStore((s) => s.mobileSourcesOpen);
+  const setMobileSourcesOpen = useUiStore((s) => s.setMobileSourcesOpen);
+
+  const fpA = useDeckStore((s) => s.decks.A.fingerprint);
+  const vidA = useDeckStore((s) => s.decks.A.youtubeVideoId);
+  const fpB = useDeckStore((s) => s.decks.B.fingerprint);
+  const vidB = useDeckStore((s) => s.decks.B.youtubeVideoId);
+
   useEffect(() => {
     const engine = new AudioEngine();
     engineRef.current = engine;
     (window as any).__vibeEngine = engine;
+
+    const eAny = engine as any;
+    const masterNode =
+      eAny.masterGain ||
+      eAny.masterBus ||
+      eAny.masterNode ||
+      eAny.master ||
+      eAny.masterOut ||
+      null;
+    const sampler = new Sampler(engine.context, masterNode ?? engine.context.destination);
+    samplerRef.current = sampler;
+    (window as any).__vibeSampler = sampler;
+
     return () => {
+      sampler.stopAll();
       engine.context.close();
       delete (window as any).__vibeEngine;
+      delete (window as any).__vibeSampler;
     };
   }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 860) setMobileSourcesOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSourcesOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [setMobileSourcesOpen]);
+
+  useEffect(() => {
+    if (mobileSourcesOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [mobileSourcesOpen]);
+
+  useEffect(() => {
+    if (!mobileSourcesOpen) return;
+    setMobileSourcesOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fpA, vidA, fpB, vidB]);
 
   const onSplitDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -290,8 +348,18 @@ function App() {
         <span className="v-splitter-grip" />
       </div>
 
-      <div className="bottom-bar show-sources-bar">
-        <ShowSources onLoad={loadTrackToDeck} engineRef={engineRef} />
+      <div className={`bottom-bar show-sources-bar${mobileSourcesOpen ? ' mobile-open' : ''}`}>
+        <div className="mobile-sources-bar">
+          <span className="mobile-sources-title">MUSIC LIBRARY</span>
+          <button
+            type="button"
+            className="mobile-sources-close"
+            onClick={() => setMobileSourcesOpen(false)}
+          >
+            ✕ CLOSE
+          </button>
+        </div>
+        <ShowSources onLoad={loadTrackToDeck} engineRef={engineRef} samplerRef={samplerRef} />
       </div>
 
       {helpOpen && <ShortcutsOverlay onClose={() => setHelpOpen(false)} />}
