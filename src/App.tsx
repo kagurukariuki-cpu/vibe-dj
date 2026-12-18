@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 
 type Track = {
   id: string; ytId?: string; title: string; artist: string;
@@ -18,7 +18,39 @@ type YTPlayer = {
   getCurrentTime?: () => number; getDuration?: () => number;
   setVolume?: (v: number) => void;
 };
+type PanelLayout = { x: number; y: number; w: number; h: number };
+type LayoutMap = Record<string, PanelLayout>;
 declare global { interface Window { YT?: any; onYouTubeIframeAPIReady?: () => void; } }
+
+const GRID_COLS = 12;
+const GRID_ROWS = 12;
+const GRID_GAP = 6;
+const LS_KEY = "vibedj_layout_v1";
+
+const DEFAULT_LAYOUT: LayoutMap = {
+  header:   { x: 0, y: 0, w: 12, h: 1 },
+  waveform: { x: 0, y: 1, w: 12, h: 1 },
+  deckA:    { x: 0, y: 2, w: 5,  h: 6 },
+  mixer:    { x: 5, y: 2, w: 2,  h: 6 },
+  deckB:    { x: 7, y: 2, w: 5,  h: 6 },
+  library:  { x: 0, y: 8, w: 12, h: 4 },
+};
+
+function loadLayout(): LayoutMap {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return DEFAULT_LAYOUT;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      const out: LayoutMap = { ...DEFAULT_LAYOUT };
+      for (const k of Object.keys(DEFAULT_LAYOUT)) {
+        if (parsed[k] && typeof parsed[k].x === "number") out[k] = parsed[k];
+      }
+      return out;
+    }
+  } catch {}
+  return DEFAULT_LAYOUT;
+}
 
 const CSS = `
 .vd-root {
@@ -26,17 +58,70 @@ const CSS = `
   background: radial-gradient(120% 90% at 50% 0%, #131a2a 0%, #07090e 62%);
   color: #eef1f7;
   font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  display: flex; flex-direction: column; overflow: hidden;
-  user-select: none; text-align: left;
+  overflow: hidden; user-select: none; text-align: left;
 }
 .vd-root * { box-sizing: border-box; }
 
-/* Header */
+.vd-canvas {
+  position: absolute; inset: 0;
+  display: grid;
+  grid-template-columns: repeat(${GRID_COLS}, 1fr);
+  grid-template-rows: repeat(${GRID_ROWS}, 1fr);
+  gap: ${GRID_GAP}px;
+  padding: ${GRID_GAP}px;
+}
+
+.vd-panel {
+  position: relative; min-width: 0; min-height: 0; overflow: hidden;
+  border-radius: 12px;
+}
+.vd-panel-inner {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 12px;
+}
+.vd-panel-blocker { position: absolute; inset: 0; z-index: 40; }
+.vd-panel-handle {
+  position: absolute; top: 0; left: 0; right: 0; height: 24px;
+  background: rgba(255,122,26,0.5); backdrop-filter: blur(6px);
+  cursor: grab; display: flex; align-items: center; gap: 6px;
+  padding: 0 10px; font-size: 10px; font-weight: 800; color: #fff;
+  z-index: 50; user-select: none; border-radius: 12px 12px 0 0;
+}
+.vd-panel-handle:active { cursor: grabbing; }
+.vd-panel-resize {
+  position: absolute; bottom: 0; right: 0; width: 24px; height: 24px;
+  background: rgba(255,122,26,0.65); cursor: nwse-resize; z-index: 50;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  border-radius: 0 0 12px 0;
+}
+
+.vd-grid-overlay {
+  position: fixed; inset: ${GRID_GAP}px; pointer-events: none; z-index: 30;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+  background-size: ${100 / GRID_COLS}% ${100 / GRID_ROWS}%;
+}
+
+.vd-toolbar {
+  position: fixed; top: 8px; right: 8px; z-index: 100;
+  display: flex; gap: 6px;
+  background: rgba(13,17,26,0.94); backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,0.1); border-radius: 10px;
+  padding: 5px; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+.vd-toolbar button {
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09);
+  color: #c7d0e0; border-radius: 7px; padding: 4px 10px;
+  font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.vd-toolbar button:hover { background: rgba(255,122,26,0.2); color: #fff; }
+.vd-toolbar button.on { background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #fff; }
+
+/* Header (as panel content) */
 .vd-header {
-  height: 44px; background: rgba(13, 17, 26, 0.94);
-  border-bottom: 1px solid rgba(255,255,255,0.06);
+  height: 100%; background: rgba(13,17,26,0.92);
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  padding: 0 14px; flex-shrink: 0; backdrop-filter: blur(10px);
+  padding: 0 14px; gap: 8px;
 }
 .vd-logo { font-weight: 900; font-size: 17px; letter-spacing: 0.5px; display: flex; gap: 2px; }
 .vd-logo span:first-child { color: #fff; }
@@ -45,56 +130,37 @@ const CSS = `
 .vd-hr { display: flex; align-items: center; gap: 8px; justify-self: end; }
 .vd-hcenter { display: flex; align-items: center; gap: 8px; justify-self: center; }
 .vd-tag { font-size: 11px; color: #7e89a3; }
-
 .vd-rec {
-  background: rgba(255, 45, 85, 0.12); color: #ff4d6d;
-  border: 1px solid rgba(255, 45, 85, 0.35); border-radius: 999px;
-  padding: 4px 12px; font-size: 11px; font-weight: 700;
+  background: rgba(255,45,85,0.12); color: #ff4d6d;
+  border: 1px solid rgba(255,45,85,0.35); border-radius: 999px;
+  padding: 3px 11px; font-size: 11px; font-weight: 700;
   cursor: pointer; display: flex; align-items: center; gap: 6px;
-  min-width: 76px; justify-content: center; transition: all .15s;
+  min-width: 70px; justify-content: center; transition: all .15s;
 }
-.vd-rec:hover { background: rgba(255, 45, 85, 0.22); border-color: #ff4d6d; }
+.vd-rec:hover { background: rgba(255,45,85,0.22); border-color: #ff4d6d; }
 .vd-rec.on { background: #ff2d55; color: #fff; border-color: #ff2d55; animation: vdpulse 1s infinite; }
 @keyframes vdpulse { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
 .vd-ib {
   background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-  color: #b8c2d6; font-size: 14px; width: 28px; height: 28px;
+  color: #b8c2d6; font-size: 14px; width: 26px; height: 26px;
   border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center;
   transition: all .15s;
 }
 .vd-ib:hover { background: rgba(255,255,255,0.09); color: #fff; border-color: rgba(255,255,255,0.18); }
 
-/* Top Waveform */
-.vd-wave {
-  height: 50px; background: #06080d;
-  border-bottom: 1px solid rgba(255,255,255,0.05);
-  flex-shrink: 0;
-}
+/* Waveform (as panel content) */
+.vd-wave { height: 100%; background: #06080d; }
 .vd-wave canvas { width: 100%; height: 100%; display: block; }
 
-/* Middle */
-.vd-mid {
-  flex: 1.32 1 0; min-height: 0;
-  display: grid; grid-template-columns: minmax(0,1fr) 232px minmax(0,1fr);
-  gap: 10px; padding: 10px 12px; overflow: hidden;
-}
-
 /* Deck */
-.vd-deck { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; overflow: hidden; }
-
+.vd-deck { height: 100%; display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: hidden; padding: 5px; }
 .vd-dhead {
-  height: 26px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+  height: 24px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
   padding: 0 8px; background: rgba(15,20,31,0.92);
-  border: 1px solid rgba(255,255,255,0.07); border-radius: 9px;
+  border: 1px solid rgba(255,255,255,0.07); border-radius: 8px;
 }
-.vd-badge {
-  font-size: 10px; font-weight: 900; padding: 2px 7px; border-radius: 5px;
-  color: #07090e; flex-shrink: 0;
-}
-.vd-dtitle {
-  flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; color: #eef1f7;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.vd-badge { font-size: 10px; font-weight: 900; padding: 2px 7px; border-radius: 5px; color: #07090e; flex-shrink: 0; }
+.vd-dtitle { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; color: #eef1f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vd-dmeta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .vd-pill {
   background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
@@ -103,62 +169,50 @@ const CSS = `
 }
 .vd-pill.bpm { color: #ff9d3b; }
 
-.vd-dbody { flex: 1; min-height: 0; display: flex; gap: 6px; overflow: hidden; }
+.vd-dbody { flex: 1; min-height: 0; display: flex; gap: 5px; overflow: hidden; }
 .vd-dbody.rev { flex-direction: row-reverse; }
 
 /* FX Column */
 .vd-fxcol {
-  width: 96px; flex-shrink: 0;
-  display: flex; flex-direction: column; gap: 5px;
-  padding: 6px; overflow: hidden;
+  width: 92px; flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 5px; overflow: hidden;
   background: linear-gradient(180deg, #131927 0%, #0c1019 100%);
-  border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;
 }
-.vd-fx-head {
-  font-size: 8px; font-weight: 800; letter-spacing: 1px; color: #8893ab;
-  text-align: center; text-transform: uppercase;
-}
-.vd-fx-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.vd-fx-head { font-size: 7.5px; font-weight: 800; letter-spacing: 1px; color: #8893ab; text-align: center; text-transform: uppercase; }
+.vd-fx-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
 .vd-fx-tab {
   background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
-  border-radius: 6px; padding: 4px 2px; font-size: 8px; font-weight: 800;
+  border-radius: 5px; padding: 3px 2px; font-size: 7.5px; font-weight: 800;
   color: #aab4c8; cursor: pointer; text-align: center; letter-spacing: 0.3px;
-  transition: all .12s;
 }
 .vd-fx-tab:hover { color: #fff; border-color: rgba(255,255,255,0.22); }
-.vd-fx-tab.on { color: #07090e; border-color: transparent; box-shadow: 0 0 10px rgba(255,122,26,0.35); }
-.vd-fx-mix { display: flex; flex-direction: column; gap: 2px; }
-.vd-fx-mix .lbl {
-  display: flex; justify-content: space-between; font-size: 7.5px;
-  font-weight: 800; color: #8893ab; letter-spacing: 0.4px;
-}
+.vd-fx-tab.on { color: #07090e; border-color: transparent; }
+.vd-fx-mix { display: flex; flex-direction: column; gap: 1px; }
+.vd-fx-mix .lbl { display: flex; justify-content: space-between; font-size: 7px; font-weight: 800; color: #8893ab; letter-spacing: 0.4px; }
 .vd-fx-mix .lbl b { color: #ff9d3b; }
 .vd-fx-mix input { width: 100%; height: 4px; margin: 0; accent-color: #ff7a1a; cursor: ew-resize; }
 
 /* XY Pad */
-.vd-xy-labels {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 8px; font-size: 7.5px; font-weight: 800; color: #8893ab;
-  margin-bottom: 3px; letter-spacing: 0.5px;
-}
+.vd-xy-labels { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 7px; font-weight: 800; color: #8893ab; margin-bottom: 2px; letter-spacing: 0.5px; }
 .vd-xy {
-  position: relative; width: 100%; height: 54px;
-  background: #080b12; border: 1px solid #232c40;
-  border-radius: 7px; overflow: hidden; cursor: crosshair; touch-action: none;
+  position: relative; width: 100%; height: 46px;
+  background: #080b12; border: 1px solid #232c40; border-radius: 6px;
+  overflow: hidden; cursor: crosshair; touch-action: none;
 }
 .vd-xy-grid {
   position: absolute; inset: 0;
   background-image:
     linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px);
-  background-size: 12px 12px; pointer-events: none;
+  background-size: 11px 11px; pointer-events: none;
 }
 .vd-xy-line-h, .vd-xy-line-v { position: absolute; background: rgba(255,122,26,0.7); pointer-events: none; }
 .vd-xy-line-h { left: 0; right: 0; height: 1px; }
 .vd-xy-line-v { top: 0; bottom: 0; width: 1px; }
 .vd-xy-dot {
-  position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  position: absolute; width: 11px; height: 11px; border-radius: 50%;
   border: 2px solid #ff8a00; background: rgba(255,122,26,0.35);
   transform: translate(-50%, -50%); pointer-events: none;
   box-shadow: 0 0 10px rgba(255,122,26,0.95);
@@ -167,9 +221,9 @@ const CSS = `
 /* Stage */
 .vd-stage {
   position: relative; flex: 1; min-width: 0; min-height: 0;
-  background: #070a10; border-radius: 12px; overflow: hidden;
+  background: #070a10; border-radius: 10px; overflow: hidden;
   border: 1px solid rgba(255,255,255,0.08);
-  box-shadow: 0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05);
+  box-shadow: 0 8px 22px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05);
 }
 .vd-yt { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
 .vd-yt iframe { width: 100% !important; height: 100% !important; border: none; pointer-events: none; }
@@ -182,7 +236,7 @@ const CSS = `
 }
 .vd-platter-wrap { position: relative; display: flex; align-items: center; justify-content: center; }
 .vd-platter {
-  width: 126px; height: 126px; border-radius: 50%; position: relative;
+  width: 100px; height: 100px; border-radius: 50%; position: relative;
   background: repeating-radial-gradient(circle, #202636 0 2px, #0d1119 3px 5px);
   border: 3px solid rgba(255,255,255,0.16);
   animation: vdspin 5s linear infinite;
@@ -193,38 +247,30 @@ const CSS = `
   box-shadow: 0 0 18px rgba(255,122,26,0.55);
 }
 .vd-tonearm {
-  position: absolute; right: -34px; top: -6px; width: 5px; height: 74px;
+  position: absolute; right: -28px; top: -4px; width: 4px; height: 58px;
   background: linear-gradient(180deg, #e5e7eb, #6b7280);
   border-radius: 3px; transform-origin: top center; transform: rotate(24deg);
   box-shadow: 0 2px 8px rgba(0,0,0,0.6);
 }
 .vd-tonearm::before {
-  content: ""; position: absolute; top: -5px; left: -3px; width: 11px; height: 11px;
+  content: ""; position: absolute; top: -4px; left: -3px; width: 10px; height: 10px;
   border-radius: 50%; background: #9ca3af; border: 1px solid #4b5563;
 }
 @keyframes vdspin { to { transform: rotate(360deg); } }
-.vd-idle-cap {
-  position: absolute; bottom: 8px; left: 0; right: 0; text-align: center;
-  font-size: 9px; font-weight: 700; letter-spacing: 0.5px; color: #7e89a3;
-  text-transform: uppercase;
-}
 
 /* Stage overlays */
-.vd-icons {
-  position: absolute; top: 8px; right: 8px; z-index: 6;
-  display: flex; gap: 5px;
-}
+.vd-icons { position: absolute; top: 8px; right: 8px; z-index: 6; display: flex; gap: 5px; }
 .vd-ovb {
   background: rgba(8,12,18,0.78); color: #d5dbe8;
   border: 1px solid rgba(255,255,255,0.1); border-radius: 7px;
-  width: 26px; height: 26px; font-size: 11px; cursor: pointer;
+  width: 24px; height: 24px; font-size: 11px; cursor: pointer;
   backdrop-filter: blur(6px);
 }
 .vd-play {
   position: absolute; inset: 0; margin: auto;
-  width: 52px; height: 52px; border-radius: 50%;
+  width: 46px; height: 46px; border-radius: 50%;
   background: rgba(10,14,22,0.82); backdrop-filter: blur(6px);
-  border: 2px solid rgba(255,255,255,0.85); color: #fff; font-size: 18px;
+  border: 2px solid rgba(255,255,255,0.85); color: #fff; font-size: 16px;
   cursor: pointer; z-index: 7; display: flex; align-items: center; justify-content: center;
   transition: transform .15s, background .15s;
 }
@@ -233,207 +279,165 @@ const CSS = `
   position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6;
   background: rgba(8,12,18,0.84); backdrop-filter: blur(8px);
   border: 1px solid rgba(255,255,255,0.07);
-  padding: 5px 9px; border-radius: 9px;
+  padding: 4px 8px; border-radius: 8px;
   display: flex; align-items: center; gap: 8px;
 }
-.vd-time {
-  font-size: 10px; font-variant-numeric: tabular-nums;
-  color: #d5dbe8; white-space: nowrap; font-weight: 600;
-}
-.vd-prog {
-  flex: 1; height: 5px; background: rgba(255,255,255,0.14);
-  border-radius: 999px; overflow: hidden; cursor: pointer;
-}
+.vd-time { font-size: 9.5px; font-variant-numeric: tabular-nums; color: #d5dbe8; white-space: nowrap; font-weight: 600; }
+.vd-prog { flex: 1; height: 4px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; cursor: pointer; }
 .vd-prog > div { height: 100%; background: linear-gradient(90deg, #ff7a1a, #ff2d55); border-radius: 999px; }
 
 /* Bottom strip */
 .vd-strip {
-  height: 36px; flex-shrink: 0;
-  display: flex; gap: 5px; align-items: center;
+  height: 32px; flex-shrink: 0; display: flex; gap: 4px; align-items: center;
   background: rgba(15,20,31,0.92);
   border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 10px; padding: 0 7px;
-  overflow-x: auto; overflow-y: hidden; white-space: nowrap;
-  scrollbar-width: thin;
+  border-radius: 8px; padding: 0 6px;
+  overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: thin;
 }
 .vd-strip::-webkit-scrollbar { height: 3px; }
 .vd-strip::-webkit-scrollbar-thumb { background: #2d364a; border-radius: 2px; }
 .vd-pad {
   flex: 0 0 auto; background: rgba(255,255,255,0.04); color: #c7d0e0;
-  border: 1px solid rgba(255,255,255,0.09); border-radius: 7px;
-  padding: 4px 9px; font-size: 10px; font-weight: 700; cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.09); border-radius: 6px;
+  padding: 3px 8px; font-size: 9.5px; font-weight: 700; cursor: pointer;
   line-height: 1.1; transition: all .12s;
 }
 .vd-pad:hover { border-color: #ff7a1a; color: #fff; background: rgba(255,122,26,0.12); }
 .vd-pad.on { color: #07090e; border-color: transparent; }
-.vd-pad.big {
-  padding: 5px 14px; font-size: 11px; font-weight: 800; border-radius: 8px;
-}
-.vd-sep { width: 1px; height: 16px; background: rgba(255,255,255,0.1); flex: 0 0 auto; }
-.vd-lbl { font-size: 8px; font-weight: 800; color: #7e89a3; letter-spacing: 0.5px; flex: 0 0 auto; }
+.vd-pad.big { padding: 4px 12px; font-size: 10.5px; font-weight: 800; }
+.vd-sep { width: 1px; height: 14px; background: rgba(255,255,255,0.1); flex: 0 0 auto; }
+.vd-lbl { font-size: 7.5px; font-weight: 800; color: #7e89a3; letter-spacing: 0.5px; flex: 0 0 auto; }
 .vd-tempo {
   display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 7px; padding: 2px 7px; height: 24px;
+  background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 6px; padding: 2px 6px; height: 22px;
 }
-.vd-tempo span { font-size: 8.5px; font-weight: 800; color: #8893ab; letter-spacing: 0.5px; }
-.vd-tempo input { width: 64px; height: 4px; margin: 0; cursor: ew-resize; }
-.vd-tempo b { font-size: 10px; font-weight: 800; color: #ff8a00; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.vd-tempo span { font-size: 8px; font-weight: 800; color: #8893ab; letter-spacing: 0.5px; }
+.vd-tempo input { width: 58px; height: 4px; margin: 0; cursor: ew-resize; }
+.vd-tempo b { font-size: 9.5px; font-weight: 800; color: #ff8a00; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* Center Mixer */
+/* Mixer panel content */
 .vd-mix {
-  background: linear-gradient(180deg, #131927 0%, #0c1019 100%);
+  height: 100%; background: linear-gradient(180deg, #131927 0%, #0c1019 100%);
   border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 14px; padding: 8px;
+  border-radius: 12px; padding: 7px;
   display: flex; flex-direction: column; align-items: stretch; justify-content: space-between;
-  min-height: 0; overflow: hidden; gap: 6px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 10px 28px rgba(0,0,0,0.4);
+  gap: 5px; overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
 }
-.vd-mix h4 {
-  font-size: 9px; font-weight: 800; color: #ff8a00;
-  letter-spacing: 1px; text-align: center; margin: 0; text-transform: uppercase;
-}
-.vd-mix-mid {
-  flex: 1; min-height: 0;
-  display: grid; grid-template-columns: 62px 1fr 62px;
-  gap: 4px; align-items: stretch;
-}
-.vd-eq-col { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
-.vd-fadcol { display: flex; gap: 8px; justify-content: center; align-items: stretch; height: 100%; padding: 2px 0; }
-.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 0; flex: 1; }
-.vd-fad-slider { flex: 1; width: 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.vd-fad-slider input { width: 80px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
-.vd-fad span { font-size: 8px; font-weight: 800; color: #8893ab; }
+.vd-mix h4 { font-size: 8.5px; font-weight: 800; color: #ff8a00; letter-spacing: 1px; text-align: center; margin: 0; text-transform: uppercase; }
+.vd-mix-mid { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: 3px; }
+.vd-eq-col { flex: 0 1 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
+.vd-fadcol { flex: 1 1 auto; min-width: 0; display: flex; gap: 6px; justify-content: center; align-items: stretch; padding: 2px 0; }
+.vd-fad { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 1; min-width: 0; }
+.vd-fad-slider { flex: 1; width: 14px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.vd-fad-slider input { width: 72px; transform: rotate(-90deg); margin: 0; cursor: ns-resize; }
+.vd-fad span { font-size: 7.5px; font-weight: 800; color: #8893ab; }
 .vd-cross { width: 100%; }
-.vd-cross-labels {
-  display: flex; justify-content: space-between; font-size: 7.5px;
-  font-weight: 800; color: #7e89a3; margin-bottom: 2px;
-}
+.vd-cross-labels { display: flex; justify-content: space-between; font-size: 7px; font-weight: 800; color: #7e89a3; margin-bottom: 1px; }
 .vd-cross input { width: 100%; accent-color: #ff7a1a; margin: 0; cursor: ew-resize; }
 
 /* Knob */
-.vd-knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; user-select: none; }
+.vd-knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 1px; user-select: none; }
 .vd-knob {
   position: relative; border-radius: 50%; cursor: ns-resize; touch-action: none;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  filter: drop-shadow(0 3px 6px rgba(0,0,0,0.5));
+  filter: drop-shadow(0 2px 5px rgba(0,0,0,0.5));
 }
 .vd-knob-ring { position: absolute; inset: 0; border-radius: 50%; }
 .vd-knob-body {
-  position: absolute; inset: 3.5px; border-radius: 50%;
+  position: absolute; inset: 3px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #232b3d, #0f131c 75%);
   border: 1px solid rgba(255,255,255,0.12);
 }
 .vd-knob-ind {
-  position: absolute; left: 50%; bottom: 50%;
-  width: 2px; height: 42%; margin-left: -1px;
+  position: absolute; left: 50%; bottom: 50%; width: 2px; height: 42%; margin-left: -1px;
   background: #eef1f7; border-radius: 1px; transform-origin: 50% 100%;
 }
-.vd-knob-lbl { font-size: 7.5px; font-weight: 700; color: #96a1b8; letter-spacing: 0.2px; }
+.vd-knob-lbl { font-size: 7px; font-weight: 700; color: #96a1b8; }
 
-/* Library */
+/* Library panel content */
 .vd-lib {
-  flex: 1 1 0; min-height: 0;
-  display: grid; grid-template-columns: 44px 170px minmax(0,1fr);
-  background: #080b11; border-top: 1px solid rgba(255,255,255,0.06);
-  overflow: hidden;
+  height: 100%; display: grid; grid-template-columns: 40px 160px minmax(0,1fr);
+  background: #080b11; overflow: hidden;
 }
 .vd-rail {
   background: #0c1018; border-right: 1px solid rgba(255,255,255,0.05);
-  display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 8px;
+  display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 6px;
 }
 .vd-rbtn {
-  width: 32px; height: 32px; border-radius: 9px;
-  background: transparent; border: none; color: #7e89a3; font-size: 14px;
+  width: 30px; height: 30px; border-radius: 8px;
+  background: transparent; border: none; color: #7e89a3; font-size: 13px;
   cursor: pointer; transition: all .15s;
 }
 .vd-rbtn:hover { background: rgba(255,255,255,0.06); color: #fff; }
-.vd-rbtn.on { background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #07090e; box-shadow: 0 0 12px rgba(255,122,26,0.35); }
+.vd-rbtn.on { background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #07090e; }
 .vd-hist {
   background: #0b0f17; border-right: 1px solid rgba(255,255,255,0.05);
-  padding: 10px 8px; overflow-y: auto;
+  padding: 8px 6px; overflow-y: auto;
 }
-.vd-hist h5 {
-  font-size: 10.5px; color: #7e89a3; margin-bottom: 8px;
-  font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
-}
+.vd-hist h5 { font-size: 10px; color: #7e89a3; margin-bottom: 6px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
 .vd-hitem {
   width: 100%; text-align: left; background: transparent; border: none;
-  color: #cbd5e1; font-size: 11.5px; padding: 6px 8px; border-radius: 6px;
+  color: #cbd5e1; font-size: 11px; padding: 5px 7px; border-radius: 5px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: all .12s;
 }
 .vd-hitem:hover, .vd-hitem.on { background: rgba(255,122,26,0.12); color: #ff9d3b; }
-
 .vd-brow { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .vd-btop {
-  height: 42px; flex-shrink: 0; background: #0c1018;
+  height: 38px; flex-shrink: 0; background: #0c1018;
   border-bottom: 1px solid rgba(255,255,255,0.05);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 12px; gap: 10px;
+  padding: 0 10px; gap: 10px;
 }
 .vd-sbox {
   display: flex; align-items: center; gap: 6px;
   background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
-  border-radius: 9px; padding: 5px 10px; width: 320px; max-width: 50%;
+  border-radius: 8px; padding: 4px 10px; width: 300px; max-width: 50%;
 }
-.vd-sbox input { background: transparent; border: none; outline: none; color: #fff; font-size: 12px; width: 100%; }
-.vd-bacts { display: flex; gap: 6px; align-items: center; }
+.vd-sbox input { background: transparent; border: none; outline: none; color: #fff; font-size: 11.5px; width: 100%; }
+.vd-bacts { display: flex; gap: 5px; align-items: center; }
 .vd-tool {
   background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
-  color: #b7c0d2; border-radius: 8px; padding: 5px 9px; font-size: 11px; cursor: pointer;
+  color: #b7c0d2; border-radius: 7px; padding: 4px 8px; font-size: 10.5px; cursor: pointer;
 }
 .vd-tool:hover { border-color: rgba(255,255,255,0.2); color: #fff; }
 .vd-autopl {
   background: linear-gradient(135deg, #ff7a1a, #ff5e00); color: #fff;
-  border: none; border-radius: 8px; padding: 5px 12px;
-  font-size: 11px; font-weight: 800; cursor: pointer;
-  box-shadow: 0 2px 10px rgba(255,122,26,0.3);
+  border: none; border-radius: 7px; padding: 4px 11px;
+  font-size: 10.5px; font-weight: 800; cursor: pointer;
 }
-.vd-autopl:hover { filter: brightness(1.08); }
-
 .vd-grid {
-  flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
-  gap: 12px; align-content: start;
+  flex: 1; min-height: 0; overflow-y: auto; padding: 10px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px; align-content: start;
 }
-.vd-card { cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vd-card { cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .vd-thumb {
   position: relative; width: 100%; aspect-ratio: 16/9;
-  border-radius: 10px; overflow: hidden; background: #141b29;
+  border-radius: 8px; overflow: hidden; background: #141b29;
   border: 1px solid rgba(255,255,255,0.07);
-  box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.45);
 }
 .vd-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
 .vd-card:hover .vd-thumb img { transform: scale(1.05); }
-.vd-dur {
-  position: absolute; right: 6px; bottom: 6px;
-  background: rgba(5,7,12,0.85); color: #fff;
-  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
-}
+.vd-dur { position: absolute; right: 5px; bottom: 5px; background: rgba(5,7,12,0.85); color: #fff; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 3px; }
 .vd-hov {
   position: absolute; inset: 0; background: rgba(5,7,12,0.68);
   backdrop-filter: blur(2px);
-  display: flex; align-items: center; justify-content: center; gap: 5px;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
   opacity: 0; transition: opacity .15s;
 }
 .vd-card:hover .vd-hov { opacity: 1; }
-.vd-hov button { border: none; border-radius: 6px; padding: 5px 8px; font-size: 10px; font-weight: 800; cursor: pointer; }
+.vd-hov button { border: none; border-radius: 5px; padding: 4px 7px; font-size: 9.5px; font-weight: 800; cursor: pointer; }
 .vd-ha { background: #38bdf8; color: #051018; }
 .vd-hb { background: #ff8a00; color: #180d00; }
 .vd-hq { background: rgba(255,255,255,0.16); color: #fff; }
-.vd-cinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.vd-art {
-  font-size: 11px; font-weight: 700; color: #ff8a00;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.vd-cinfo { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.vd-art { font-size: 10.5px; font-weight: 700; color: #ff8a00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vd-crow { display: flex; justify-content: space-between; gap: 4px; align-items: center; min-width: 0; }
-.vd-ctit {
-  font-size: 11px; color: #dbe2f0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.vd-fav { background: transparent; border: none; color: #555e72; cursor: pointer; font-size: 12px; }
+.vd-ctit { font-size: 10.5px; color: #dbe2f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-fav { background: transparent; border: none; color: #555e72; cursor: pointer; font-size: 11px; }
 .vd-fav.on { color: #ff2d55; }
 
 .vd-toast {
@@ -459,16 +463,10 @@ const CSS = `
 .vd-modal-head h3 { font-size: 14px; font-weight: 800; color: #ff8a00; margin: 0; }
 .vd-modal-x { background: transparent; border: none; color: #9aa3b5; font-size: 16px; cursor: pointer; }
 .vd-modal-body { font-size: 12px; color: #d2d8e6; line-height: 1.55; }
-.vd-modal-body h4 {
-  font-size: 11px; font-weight: 800; color: #ff9d3b;
-  margin: 12px 0 6px; letter-spacing: 0.4px; text-transform: uppercase;
-}
+.vd-modal-body h4 { font-size: 11px; font-weight: 800; color: #ff9d3b; margin: 12px 0 6px; letter-spacing: 0.4px; text-transform: uppercase; }
 .vd-modal-body ol, .vd-modal-body ul { margin: 0 0 8px 18px; padding: 0; }
 .vd-modal-body li { margin-bottom: 4px; }
-.vd-set-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
-}
+.vd-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
 .vd-set-row span { font-size: 12px; color: #d2d8e6; }
 .vd-set-row input[type="range"] { flex: 1; max-width: 150px; accent-color: #ff7a1a; }
 .vd-set-row input[type="checkbox"] { accent-color: #ff7a1a; width: 15px; height: 15px; }
@@ -477,10 +475,7 @@ const CSS = `
 .vd-keys { width: 100%; border-collapse: collapse; }
 .vd-keys td { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 11.5px; }
 .vd-keys td:first-child { color: #ff9d3b; font-weight: 700; white-space: nowrap; width: 120px; }
-.vd-kbd {
-  display: inline-block; background: #1b2233; border: 1px solid #2d374e;
-  border-radius: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700; color: #eef1f7;
-}
+.vd-kbd { display: inline-block; background: #1b2233; border: 1px solid #2d374e; border-radius: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700; color: #eef1f7; }
 `;
 
 const CATALOG: Track[] = [
@@ -521,7 +516,8 @@ function fmtClock(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }: {
+/* ============================== Knob ============================== */
+function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 28 }: {
   label: string; value: number; min: number; max: number;
   onChange: (v: number) => void; color?: string; size?: number;
 }) {
@@ -561,6 +557,7 @@ function Knob({ label, value, min, max, onChange, color = "#ff8a00", size = 32 }
   );
 }
 
+/* ============================== XY Pad ============================== */
 function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number, y: number) => void; }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const active = useRef(false);
@@ -595,6 +592,7 @@ function XYPad({ x, y, onChange }: { x: number; y: number; onChange: (x: number,
   );
 }
 
+/* ============================== Modal ============================== */
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="vd-modal-back" onClick={onClose}>
@@ -609,6 +607,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
+/* ============================== FX Column ============================== */
 function FxColumn({ deck, accent, onXY, onFx }: {
   deck: DeckState; accent: string; onXY: (x: number, y: number) => void;
   onFx: (k: FxKey, v: number) => void;
@@ -635,14 +634,14 @@ function FxColumn({ deck, accent, onXY, onFx }: {
           return (
             <button key={k} className={`vd-fx-tab ${on ? "on" : ""}`}
               style={on ? { background: `linear-gradient(135deg, ${accent}, #ff5e00)` } : undefined}
-              onClick={() => clickTab(k)} title={`${k} ${on ? "ON" : "OFF"}`}>
+              onClick={() => clickTab(k)}>
               {label}
             </button>
           );
         })}
       </div>
       <div className="vd-fx-mix">
-        <div className="lbl"><span>MIX · {sel.toUpperCase()}</span><b>{selVal}</b></div>
+        <div className="lbl"><span>MIX {sel.toUpperCase()}</span><b>{selVal}</b></div>
         <input type="range" min={0} max={100} value={selVal}
           onChange={(e) => onFx(sel, Number(e.target.value))}
           style={{ accentColor: accent }} />
@@ -651,6 +650,7 @@ function FxColumn({ deck, accent, onXY, onFx }: {
   );
 }
 
+/* ============================== Deck ============================== */
 function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, onXY, onFx, onSync, accent, volume, onApi }: {
   deckKey: "A" | "B"; deck: DeckState; accent: string; volume: number;
   onTogglePlay: (f?: boolean) => void; onSeek: (t: number, commit: boolean, d?: number) => void;
@@ -758,10 +758,9 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, 
           {!deck.track && (
             <div className="vd-idle">
               <div className="vd-platter-wrap">
-                <div className="vd-platter" style={{ boxShadow: `0 0 42px ${accent}55, inset 0 0 18px rgba(0,0,0,0.9)` }} />
+                <div className="vd-platter" style={{ boxShadow: `0 0 40px ${accent}55, inset 0 0 18px rgba(0,0,0,0.9)` }} />
                 <div className="vd-tonearm" />
               </div>
-              <div className="vd-idle-cap">Drag FX pad · Load a track below</div>
             </div>
           )}
           <div ref={mountRef} className="vd-yt" style={{ opacity: deck.track ? 1 : 0 }} />
@@ -786,13 +785,11 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, 
       <div className="vd-strip">
         {deckKey === "A" && tempoControl}
         {deckKey === "A" && <div className="vd-sep" />}
-
         <button className="vd-pad" onClick={() => { onSeek(0, true); onTogglePlay(true); }}>CUE</button>
         <button className="vd-pad big on" style={{ background: accent }} onClick={() => onTogglePlay()}>
           {deck.isPlaying ? "❚❚" : "▶"}
         </button>
         <button className="vd-pad" onClick={onSync}>SYNC</button>
-
         <div className="vd-sep" />
         <span className="vd-lbl">LOOP</span>
         {[1, 2, 4, 8, 16].map((l) => (
@@ -800,13 +797,11 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, 
             style={deck.loop === l ? { background: accent } : undefined}
             onClick={() => onLoop(l)}>{l}</button>
         ))}
-
         <div className="vd-sep" />
         <span className="vd-lbl">HOT</span>
         {[1, 2, 3, 4].map((n) => (
           <button key={n} className="vd-pad" onClick={() => onHotCue(n)}>{n}</button>
         ))}
-
         {deckKey === "B" && <div className="vd-sep" />}
         {deckKey === "B" && tempoControl}
       </div>
@@ -814,7 +809,90 @@ function Deck({ deckKey, deck, onTogglePlay, onSeek, onSpeed, onLoop, onHotCue, 
   );
 }
 
+/* ============================== Editable Panel ============================== */
+function EditablePanel({ id, label, layout, editMode, onChange, children }: {
+  id: string; label: string; layout: PanelLayout; editMode: boolean;
+  onChange: (id: string, next: PanelLayout) => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ mode: "move" | "resize"; startX: number; startY: number; startLayout: PanelLayout } | null>(null);
+
+  const startDrag = (e: React.PointerEvent, mode: "move" | "resize") => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragRef.current = { mode, startX: e.clientX, startY: e.clientY, startLayout: { ...layout } };
+  };
+
+  const onMove = (e: React.PointerEvent) => {
+    if (!dragRef.current || !ref.current) return;
+    const grid = ref.current.parentElement;
+    if (!grid) return;
+    const rect = grid.getBoundingClientRect();
+    const cellW = (rect.width - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS;
+    const cellH = (rect.height - (GRID_ROWS - 1) * GRID_GAP) / GRID_ROWS;
+    const ds = dragRef.current;
+    const dx = (e.clientX - ds.startX) / cellW;
+    const dy = (e.clientY - ds.startY) / cellH;
+    const sl = ds.startLayout;
+    let next = { ...sl };
+    if (ds.mode === "move") {
+      next.x = Math.max(0, Math.min(GRID_COLS - sl.w, Math.round(sl.x + dx)));
+      next.y = Math.max(0, Math.min(GRID_ROWS - sl.h, Math.round(sl.y + dy)));
+    } else {
+      next.w = Math.max(1, Math.min(GRID_COLS - sl.x, Math.round(sl.w + dx)));
+      next.h = Math.max(1, Math.min(GRID_ROWS - sl.y, Math.round(sl.h + dy)));
+    }
+    onChange(id, next);
+  };
+
+  const endDrag = (e: React.PointerEvent) => {
+    dragRef.current = null;
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch {}
+  };
+
+  return (
+    <div
+      ref={ref}
+      className="vd-panel"
+      style={{
+        gridColumn: `${layout.x + 1} / span ${layout.w}`,
+        gridRow: `${layout.y + 1} / span ${layout.h}`,
+        ...(editMode ? { outline: "2px dashed #ff7a1a", outlineOffset: -1 } : {}),
+      }}
+    >
+      <div className="vd-panel-inner">{children}</div>
+      {editMode && (
+        <>
+          <div className="vd-panel-blocker" />
+          <div
+            className="vd-panel-handle"
+            onPointerDown={(e) => startDrag(e, "move")}
+            onPointerMove={onMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          >
+            ⠿ {label}
+          </div>
+          <div
+            className="vd-panel-resize"
+            onPointerDown={(e) => startDrag(e, "resize")}
+            onPointerMove={onMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ============================== App ============================== */
 export default function App() {
+  const [layout, setLayout] = useState<LayoutMap>(() => loadLayout());
+  const [editMode, setEditMode] = useState(false);
+
   const [history, setHistory] = useState<string[]>(INITIAL_HISTORY);
   const [query, setQuery] = useState("kaumbete");
   const [tab, setTab] = useState<"yt" | "fav" | "queue">("yt");
@@ -833,7 +911,7 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
 
-  const showToast = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? "" : t)), 2200); };
+  const showToast = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? "" : t)), 2400); };
 
   const blank = (bpm: number): DeckState => ({
     track: null, isPlaying: false, currentTime: 0, duration: 0, bpm,
@@ -844,7 +922,9 @@ export default function App() {
   const [deckB, setDeckB] = useState<DeckState>(() => ({ ...blank(98), flanger: 40 }));
 
   const apiRef = useRef<{ A?: YTPlayer; B?: YTPlayer }>({});
-  const onApi = (k: string, api: YTPlayer) => { if (k === "A") apiRef.current.A = api; else apiRef.current.B = api; };
+  const onApi = useCallback((k: string, api: YTPlayer) => {
+    if (k === "A") apiRef.current.A = api; else apiRef.current.B = api;
+  }, []);
 
   const all = useMemo(() => [...custom, ...CATALOG], [custom]);
   const filtered = useMemo(() => {
@@ -966,8 +1046,13 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (e.key === "Escape") { setHelpOpen(false); setSettingsOpen(false); return; }
+      if (e.key === "Escape") {
+        if (editMode) { setEditMode(false); return; }
+        setHelpOpen(false); setSettingsOpen(false); return;
+      }
       if (helpOpen || settingsOpen) return;
+      if (e.key === "l" || e.key === "L") { if (e.shiftKey) { e.preventDefault(); setEditMode((m) => !m); return; } }
+      if (editMode) return;
       if (!shortcuts) return;
       if (e.code === "Space") { e.preventDefault(); if (e.shiftKey) toggle("B"); else toggle("A"); }
       else if (e.key === "r" || e.key === "R") { e.preventDefault(); toggleRecord(); }
@@ -979,7 +1064,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deckA.isPlaying, deckB.isPlaying, isRecording, helpOpen, settingsOpen, shortcuts]);
+  }, [deckA.isPlaying, deckB.isPlaying, isRecording, helpOpen, settingsOpen, shortcuts, editMode]);
 
   const waveRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
@@ -1011,182 +1096,251 @@ export default function App() {
     draw(); return () => cancelAnimationFrame(raf);
   }, [deckA.isPlaying, deckB.isPlaying]);
 
+  /* ---------- Layout change with overlap rejection ---------- */
+  const attemptLayoutChange = useCallback((id: string, candidate: PanelLayout) => {
+    setLayout((prev) => {
+      for (const [otherId, other] of Object.entries(prev)) {
+        if (otherId === id) continue;
+        if (
+          candidate.x < other.x + other.w &&
+          other.x < candidate.x + candidate.w &&
+          candidate.y < other.y + other.h &&
+          other.y < candidate.y + candidate.h
+        ) {
+          return prev;
+        }
+      }
+      const next = { ...prev, [id]: candidate };
+      try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
+  const resetLayout = () => {
+    setLayout(DEFAULT_LAYOUT);
+    try { localStorage.removeItem(LS_KEY); } catch {}
+    showToast("Layout reset to default");
+  };
+
+  const copyLayout = async () => {
+    const json = JSON.stringify(layout, null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      showToast("Layout JSON copied — paste it to me to bake in");
+    } catch {
+      window.prompt("Copy this JSON:", json);
+    }
+  };
+
   return (
     <div className="vd-root">
       <style>{CSS}</style>
 
-      <header className="vd-header">
-        <div className="vd-hl">
-          <div className="vd-logo"><span>VIBE</span><span>DJ</span></div>
-          <span className="vd-tag">The most fun and easy DJ app</span>
-        </div>
-        <div className="vd-hcenter">
-          <button className={`vd-rec ${isRecording ? "on" : ""}`} onClick={toggleRecord} title="Record master (R)">
-            <span style={{ color: isRecording ? "#fff" : "#ff2d55" }}>●</span> {isRecording ? `REC ${fmtClock(recSeconds)}` : "REC"}
-          </button>
-          <button className="vd-ib" title="Settings" onClick={() => setSettingsOpen(true)}>⚙</button>
-          <button className="vd-ib" title="Fullscreen (F)" onClick={toggleFs}>{isFs ? "🗗" : "⛶"}</button>
-        </div>
-        <div className="vd-hr">
-          <button className="vd-ib" title="Help & Shortcuts (?)" onClick={() => setHelpOpen(true)}>?</button>
-        </div>
-      </header>
-
-      <div className="vd-wave"><canvas ref={waveRef} /></div>
-
-      <main className="vd-mid">
-        <Deck deckKey="A" deck={deckA} accent="#38bdf8" volume={volA} onApi={onApi}
-          onTogglePlay={(f) => toggle("A", f)}
-          onSeek={(t, _c, d) => setDeckA((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
-          onSpeed={(s) => setDeckA((x) => ({ ...x, speed: s }))}
-          onLoop={(l) => setDeckA((x) => ({ ...x, loop: l }))}
-          onHotCue={(n) => hotCue("A", n)}
-          onXY={(x, y) => setDeckA((d) => ({ ...d, flanger: x, reverb: y }))}
-          onFx={(k, v) => setDeckA((d) => ({ ...d, [k]: v }))}
-          onSync={() => sync("A")} />
-
-        <section className="vd-mix">
-          <h4>Mixer</h4>
-          <div className="vd-mix-mid">
-            <div className="vd-eq-col">
-              <Knob label="Hi" value={deckA.high} min={-12} max={12} color="#38bdf8" size={32} onChange={(v) => setDeckA((d) => ({ ...d, high: v }))} />
-              <Knob label="Mid" value={deckA.mid} min={-12} max={12} color="#38bdf8" size={32} onChange={(v) => setDeckA((d) => ({ ...d, mid: v }))} />
-              <Knob label="Lo" value={deckA.low} min={-12} max={12} color="#ff2d55" size={32} onChange={(v) => setDeckA((d) => ({ ...d, low: v }))} />
-              <Knob label="Filter" value={deckA.filter} min={0} max={100} color="#ff8a00" size={32} onChange={(v) => setDeckA((d) => ({ ...d, filter: v }))} />
+      <div className="vd-canvas">
+        <EditablePanel id="header" label="Header" layout={layout.header} editMode={editMode} onChange={attemptLayoutChange}>
+          <header className="vd-header">
+            <div className="vd-hl">
+              <div className="vd-logo"><span>VIBE</span><span>DJ</span></div>
+              <span className="vd-tag">The most fun and easy DJ app</span>
             </div>
+            <div className="vd-hcenter">
+              <button className={`vd-rec ${isRecording ? "on" : ""}`} onClick={toggleRecord}>
+                <span style={{ color: isRecording ? "#fff" : "#ff2d55" }}>●</span> {isRecording ? `REC ${fmtClock(recSeconds)}` : "REC"}
+              </button>
+              <button className="vd-ib" title="Settings" onClick={() => setSettingsOpen(true)}>⚙</button>
+              <button className="vd-ib" title="Fullscreen (F)" onClick={toggleFs}>{isFs ? "🗗" : "⛶"}</button>
+            </div>
+            <div className="vd-hr">
+              <button className="vd-ib" title="Help (?)" onClick={() => setHelpOpen(true)}>?</button>
+            </div>
+          </header>
+        </EditablePanel>
 
-            <div className="vd-fadcol">
-              <div className="vd-fad">
-                <div className="vd-fad-slider">
-                  <input type="range" min={0} max={100} value={deckA.level}
-                    onChange={(e) => setDeckA((d) => ({ ...d, level: Number(e.target.value) }))}
-                    style={{ accentColor: "#38bdf8" }} />
-                </div>
-                <span>A</span>
+        <EditablePanel id="waveform" label="Waveform" layout={layout.waveform} editMode={editMode} onChange={attemptLayoutChange}>
+          <div className="vd-wave"><canvas ref={waveRef} /></div>
+        </EditablePanel>
+
+        <EditablePanel id="deckA" label="Deck A" layout={layout.deckA} editMode={editMode} onChange={attemptLayoutChange}>
+          <Deck deckKey="A" deck={deckA} accent="#38bdf8" volume={volA} onApi={onApi}
+            onTogglePlay={(f) => toggle("A", f)}
+            onSeek={(t, _c, d) => setDeckA((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
+            onSpeed={(s) => setDeckA((x) => ({ ...x, speed: s }))}
+            onLoop={(l) => setDeckA((x) => ({ ...x, loop: l }))}
+            onHotCue={(n) => hotCue("A", n)}
+            onXY={(x, y) => setDeckA((d) => ({ ...d, flanger: x, reverb: y }))}
+            onFx={(k, v) => setDeckA((d) => ({ ...d, [k]: v }))}
+            onSync={() => sync("A")} />
+        </EditablePanel>
+
+        <EditablePanel id="mixer" label="Mixer" layout={layout.mixer} editMode={editMode} onChange={attemptLayoutChange}>
+          <section className="vd-mix">
+            <h4>Mixer</h4>
+            <div className="vd-mix-mid">
+              <div className="vd-eq-col">
+                <Knob label="Hi" value={deckA.high} min={-12} max={12} color="#38bdf8" onChange={(v) => setDeckA((d) => ({ ...d, high: v }))} />
+                <Knob label="Mid" value={deckA.mid} min={-12} max={12} color="#38bdf8" onChange={(v) => setDeckA((d) => ({ ...d, mid: v }))} />
+                <Knob label="Lo" value={deckA.low} min={-12} max={12} color="#ff2d55" onChange={(v) => setDeckA((d) => ({ ...d, low: v }))} />
+                <Knob label="Filt" value={deckA.filter} min={0} max={100} color="#ff8a00" onChange={(v) => setDeckA((d) => ({ ...d, filter: v }))} />
               </div>
-              <div className="vd-fad">
-                <div className="vd-fad-slider">
-                  <input type="range" min={0} max={100} value={deckB.level}
-                    onChange={(e) => setDeckB((d) => ({ ...d, level: Number(e.target.value) }))}
-                    style={{ accentColor: "#ff8a00" }} />
+
+              <div className="vd-fadcol">
+                <div className="vd-fad">
+                  <div className="vd-fad-slider">
+                    <input type="range" min={0} max={100} value={deckA.level}
+                      onChange={(e) => setDeckA((d) => ({ ...d, level: Number(e.target.value) }))}
+                      style={{ accentColor: "#38bdf8" }} />
+                  </div>
+                  <span>A</span>
                 </div>
-                <span>B</span>
+                <div className="vd-fad">
+                  <div className="vd-fad-slider">
+                    <input type="range" min={0} max={100} value={deckB.level}
+                      onChange={(e) => setDeckB((d) => ({ ...d, level: Number(e.target.value) }))}
+                      style={{ accentColor: "#ff8a00" }} />
+                  </div>
+                  <span>B</span>
+                </div>
+              </div>
+
+              <div className="vd-eq-col">
+                <Knob label="Hi" value={deckB.high} min={-12} max={12} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, high: v }))} />
+                <Knob label="Mid" value={deckB.mid} min={-12} max={12} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, mid: v }))} />
+                <Knob label="Lo" value={deckB.low} min={-12} max={12} color="#ff2d55" onChange={(v) => setDeckB((d) => ({ ...d, low: v }))} />
+                <Knob label="Filt" value={deckB.filter} min={0} max={100} color="#ff8a00" onChange={(v) => setDeckB((d) => ({ ...d, filter: v }))} />
               </div>
             </div>
 
-            <div className="vd-eq-col">
-              <Knob label="Hi" value={deckB.high} min={-12} max={12} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, high: v }))} />
-              <Knob label="Mid" value={deckB.mid} min={-12} max={12} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, mid: v }))} />
-              <Knob label="Lo" value={deckB.low} min={-12} max={12} color="#ff2d55" size={32} onChange={(v) => setDeckB((d) => ({ ...d, low: v }))} />
-              <Knob label="Filter" value={deckB.filter} min={0} max={100} color="#ff8a00" size={32} onChange={(v) => setDeckB((d) => ({ ...d, filter: v }))} />
+            <div className="vd-cross">
+              <div className="vd-cross-labels"><span>A</span><span>CROSSFADER</span><span>B</span></div>
+              <input type="range" min={0} max={100} value={crossfader} onChange={(e) => setCrossfader(Number(e.target.value))} />
             </div>
-          </div>
+          </section>
+        </EditablePanel>
 
-          <div className="vd-cross">
-            <div className="vd-cross-labels"><span>A</span><span>CROSSFADER</span><span>B</span></div>
-            <input type="range" min={0} max={100} value={crossfader} onChange={(e) => setCrossfader(Number(e.target.value))} />
-          </div>
-        </section>
+        <EditablePanel id="deckB" label="Deck B" layout={layout.deckB} editMode={editMode} onChange={attemptLayoutChange}>
+          <Deck deckKey="B" deck={deckB} accent="#ff8a00" volume={volB} onApi={onApi}
+            onTogglePlay={(f) => toggle("B", f)}
+            onSeek={(t, _c, d) => setDeckB((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
+            onSpeed={(s) => setDeckB((x) => ({ ...x, speed: s }))}
+            onLoop={(l) => setDeckB((x) => ({ ...x, loop: l }))}
+            onHotCue={(n) => hotCue("B", n)}
+            onXY={(x, y) => setDeckB((d) => ({ ...d, flanger: x, reverb: y }))}
+            onFx={(k, v) => setDeckB((d) => ({ ...d, [k]: v }))}
+            onSync={() => sync("B")} />
+        </EditablePanel>
 
-        <Deck deckKey="B" deck={deckB} accent="#ff8a00" volume={volB} onApi={onApi}
-          onTogglePlay={(f) => toggle("B", f)}
-          onSeek={(t, _c, d) => setDeckB((x) => ({ ...x, currentTime: t, duration: d || x.duration || 199 }))}
-          onSpeed={(s) => setDeckB((x) => ({ ...x, speed: s }))}
-          onLoop={(l) => setDeckB((x) => ({ ...x, loop: l }))}
-          onHotCue={(n) => hotCue("B", n)}
-          onXY={(x, y) => setDeckB((d) => ({ ...d, flanger: x, reverb: y }))}
-          onFx={(k, v) => setDeckB((d) => ({ ...d, [k]: v }))}
-          onSync={() => sync("B")} />
-      </main>
+        <EditablePanel id="library" label="Library" layout={layout.library} editMode={editMode} onChange={attemptLayoutChange}>
+          <section className="vd-lib">
+            <aside className="vd-rail">
+              <button className={`vd-rbtn ${tab === "fav" ? "on" : ""}`} title="Favorites" onClick={() => setTab("fav")}>★</button>
+              <button className={`vd-rbtn ${tab === "yt" ? "on" : ""}`} title="YouTube" onClick={() => setTab("yt")}>▶</button>
+              <button className={`vd-rbtn ${tab === "queue" ? "on" : ""}`} title="Queue" onClick={() => setTab("queue")}>☰</button>
+            </aside>
 
-      <section className="vd-lib">
-        <aside className="vd-rail">
-          <button className={`vd-rbtn ${tab === "fav" ? "on" : ""}`} title="Favorites" onClick={() => setTab("fav")}>★</button>
-          <button className={`vd-rbtn ${tab === "yt" ? "on" : ""}`} title="YouTube" onClick={() => setTab("yt")}>▶</button>
-          <button className={`vd-rbtn ${tab === "queue" ? "on" : ""}`} title="Queue" onClick={() => setTab("queue")}>☰</button>
-        </aside>
+            <aside className="vd-hist">
+              <h5>Search history</h5>
+              {history.map((h, i) => (
+                <button key={i} className={`vd-hitem ${query.toLowerCase() === h.toLowerCase() ? "on" : ""}`} onClick={() => runSearch(h)}>{h}</button>
+              ))}
+            </aside>
 
-        <aside className="vd-hist">
-          <h5>Search history :</h5>
-          {history.map((h, i) => (
-            <button key={i} className={`vd-hitem ${query.toLowerCase() === h.toLowerCase() ? "on" : ""}`} onClick={() => runSearch(h)}>{h}</button>
-          ))}
-        </aside>
+            <div className="vd-brow">
+              <div className="vd-btop">
+                <div className="vd-sbox">
+                  <span>🔍</span>
+                  <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") runSearch(query); }} placeholder="Search or paste a YouTube URL..." />
+                  {query && <button style={{ background: "transparent", border: "none", color: "#8b94a8", cursor: "pointer" }} onClick={() => setQuery("")}>✕</button>}
+                </div>
+                <div className="vd-bacts">
+                  <button className="vd-tool">⇅</button>
+                  <button className="vd-tool">▦</button>
+                  <button className="vd-autopl" onClick={() => { setQueue(filtered.slice(0, 6)); if (filtered[0]) loadTrack("A", filtered[0], true); if (filtered[1]) setTimeout(() => loadTrack("B", filtered[1], true), 300); showToast("AutoMix started"); }}>AutoMix playlist</button>
+                </div>
+              </div>
 
-        <div className="vd-brow">
-          <div className="vd-btop">
-            <div className="vd-sbox">
-              <span>🔍</span>
-              <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") runSearch(query); }} placeholder="Search or paste a YouTube URL..." />
-              {query && <button style={{ background: "transparent", border: "none", color: "#8b94a8", cursor: "pointer" }} onClick={() => setQuery("")}>✕</button>}
-            </div>
-            <div className="vd-bacts">
-              <button className="vd-tool">⇅</button>
-              <button className="vd-tool">▦</button>
-              <button className="vd-autopl" onClick={() => { setQueue(filtered.slice(0, 6)); if (filtered[0]) loadTrack("A", filtered[0], true); if (filtered[1]) setTimeout(() => loadTrack("B", filtered[1], true), 300); showToast("AutoMix started"); }}>AutoMix playlist</button>
-            </div>
-          </div>
-
-          {tab === "queue" ? (
-            <div style={{ padding: 12, overflowY: "auto" }}>
-              {queue.length === 0 ? <div style={{ color: "#8b94a8", padding: 20, textAlign: "center" }}>Queue is empty.</div> :
-                queue.map((t, i) => (
-                  <div key={i} style={{ padding: 8, background: "#121826", borderRadius: 8, marginBottom: 6, display: "flex", justifyContent: "space-between", fontSize: 12, cursor: "pointer", border: "1px solid rgba(255,255,255,0.06)" }} onClick={() => loadTrack("A", t, true)}>
-                    <span>{i + 1}. {t.title}</span><span style={{ color: "#ff8a00" }}>{t.artist}</span>
-                  </div>
-                ))}
-            </div>
-          ) : (
-            <div className="vd-grid">
-              {filtered.map((t) => {
-                const fav = favs.has(t.id);
-                return (
-                  <div key={t.id} className="vd-card" onClick={() => loadTrack("A", t, true)}>
-                    <div className="vd-thumb" style={{ background: `linear-gradient(135deg, ${t.grad[0]}, ${t.grad[1]})` }}>
-                      {t.ytId && <img src={`https://img.youtube.com/vi/${t.ytId}/mqdefault.jpg`} alt={t.title} loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
-                      <span className="vd-dur">{t.duration}</span>
-                      <div className="vd-hov">
-                        <button className="vd-ha" onClick={(e) => { e.stopPropagation(); loadTrack("A", t, true); }}>Play A</button>
-                        <button className="vd-hb" onClick={(e) => { e.stopPropagation(); loadTrack("B", t, true); }}>Play B</button>
-                        <button className="vd-hq" onClick={(e) => { e.stopPropagation(); setQueue((q) => [...q, t]); showToast("Queued"); }}>+ Queue</button>
+              {tab === "queue" ? (
+                <div style={{ padding: 12, overflowY: "auto" }}>
+                  {queue.length === 0 ? <div style={{ color: "#8b94a8", padding: 20, textAlign: "center" }}>Queue is empty.</div> :
+                    queue.map((t, i) => (
+                      <div key={i} style={{ padding: 8, background: "#121826", borderRadius: 8, marginBottom: 6, display: "flex", justifyContent: "space-between", fontSize: 12, cursor: "pointer", border: "1px solid rgba(255,255,255,0.06)" }} onClick={() => loadTrack("A", t, true)}>
+                        <span>{i + 1}. {t.title}</span><span style={{ color: "#ff8a00" }}>{t.artist}</span>
                       </div>
-                    </div>
-                    <div className="vd-cinfo">
-                      <div className="vd-art">{t.artist}</div>
-                      <div className="vd-crow">
-                        <div className="vd-ctit">{t.title}</div>
-                        <button className={`vd-fav ${fav ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); setFavs((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; }); }}>♥</button>
+                    ))}
+                </div>
+              ) : (
+                <div className="vd-grid">
+                  {filtered.map((t) => {
+                    const fav = favs.has(t.id);
+                    return (
+                      <div key={t.id} className="vd-card" onClick={() => loadTrack("A", t, true)}>
+                        <div className="vd-thumb" style={{ background: `linear-gradient(135deg, ${t.grad[0]}, ${t.grad[1]})` }}>
+                          {t.ytId && <img src={`https://img.youtube.com/vi/${t.ytId}/mqdefault.jpg`} alt={t.title} loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+                          <span className="vd-dur">{t.duration}</span>
+                          <div className="vd-hov">
+                            <button className="vd-ha" onClick={(e) => { e.stopPropagation(); loadTrack("A", t, true); }}>Play A</button>
+                            <button className="vd-hb" onClick={(e) => { e.stopPropagation(); loadTrack("B", t, true); }}>Play B</button>
+                            <button className="vd-hq" onClick={(e) => { e.stopPropagation(); setQueue((q) => [...q, t]); showToast("Queued"); }}>+ Queue</button>
+                          </div>
+                        </div>
+                        <div className="vd-cinfo">
+                          <div className="vd-art">{t.artist}</div>
+                          <div className="vd-crow">
+                            <div className="vd-ctit">{t.title}</div>
+                            <button className={`vd-fav ${fav ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); setFavs((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; }); }}>♥</button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </section>
+          </section>
+        </EditablePanel>
+      </div>
+
+      {editMode && <div className="vd-grid-overlay" />}
+
+      <div className="vd-toolbar">
+        <button className={editMode ? "on" : ""} onClick={() => setEditMode((e) => !e)}>
+          {editMode ? "✓ Done" : "✎ Edit Layout"}
+        </button>
+        {editMode && (
+          <>
+            <button onClick={resetLayout}>Reset</button>
+            <button onClick={copyLayout}>Copy JSON</button>
+          </>
+        )}
+      </div>
 
       {helpOpen && (
         <Modal title="Help & Shortcuts" onClose={() => setHelpOpen(false)}>
           <h4>Quick Start</h4>
           <ol>
             <li>Click any thumbnail to load and play instantly on Deck A (hover for Play A / Play B / + Queue).</li>
-            <li>Each deck has its own <b>FX column</b> on the outer flank: drag the FLANGER / REVERB cross, or tap FLNG / ECHO / REV / DLY tabs and the MIX slider.</li>
-            <li>Idle decks show the spinning platter next to the FX pad.</li>
-            <li><b>Tempo</b> slider sits at the outer end of each bottom strip (left of Deck A, right of Deck B).</li>
+            <li>Each deck has its own <b>FX column</b> on the outer flank: drag the FLANGER / REVERB cross, or tap FLNG / ECHO / REV / DLY and use the MIX slider.</li>
+            <li><b>Tempo</b> slider is at the outer end of each bottom strip (left of Deck A, right of Deck B).</li>
             <li>Center mixer has 4 knobs per deck (Hi / Mid / Lo / Filter), A/B faders, and CROSSFADER.</li>
             <li>Bottom strip: CUE, play/pause, SYNC, LOOP 1–16, HOT cues 1–4.</li>
+          </ol>
+          <h4>Layout Editor</h4>
+          <ol>
+            <li>Click <b>✎ Edit Layout</b> (top-right) or press <span className="vd-kbd">Shift+L</span>.</li>
+            <li>Drag any panel by its orange bar, resize by the bottom-right corner.</li>
+            <li>Snaps to a 12×12 grid, prevents overlap, auto-saves to your browser.</li>
+            <li>When happy, click <b>Copy JSON</b> and send it to me — I'll hardcode it as the permanent default.</li>
           </ol>
           <h4>Keyboard Shortcuts</h4>
           <table className="vd-keys">
             <tbody>
               <tr><td><span className="vd-kbd">Space</span></td><td>Play / Pause Deck A</td></tr>
-              <tr><td><span className="vd-kbd">Shift</span> + <span className="vd-kbd">Space</span></td><td>Play / Pause Deck B</td></tr>
+              <tr><td><span className="vd-kbd">Shift</span>+<span className="vd-kbd">Space</span></td><td>Play / Pause Deck B</td></tr>
               <tr><td><span className="vd-kbd">R</span></td><td>Start / Stop recording</td></tr>
               <tr><td><span className="vd-kbd">F</span></td><td>Toggle fullscreen</td></tr>
-              <tr><td><span className="vd-kbd">←</span> / <span className="vd-kbd">→</span></td><td>Move crossfader left / right</td></tr>
-              <tr><td><span className="vd-kbd">?</span></td><td>Open this Help</td></tr>
-              <tr><td><span className="vd-kbd">Esc</span></td><td>Close dialogs</td></tr>
+              <tr><td><span className="vd-kbd">←</span>/<span className="vd-kbd">→</span></td><td>Move crossfader</td></tr>
+              <tr><td><span className="vd-kbd">Shift</span>+<span className="vd-kbd">L</span></td><td>Toggle Edit Layout</td></tr>
+              <tr><td><span className="vd-kbd">?</span></td><td>Open Help</td></tr>
+              <tr><td><span className="vd-kbd">Esc</span></td><td>Close dialogs / exit edit mode</td></tr>
             </tbody>
           </table>
         </Modal>
